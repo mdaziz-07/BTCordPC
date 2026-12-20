@@ -1,17 +1,18 @@
-# BitChord PC · Windows development build
+# BitChord PC · Windows x64
 
-This is the first Windows x64 Tauri 2 build of [BitChord PC](https://github.com/TeamBitChord/BitChord-PC). It embeds the pinned React interface. It is an early shell for testing desktop navigation and window behavior. **Music playback, login, downloads and service integrations are not ready.** Keep your existing app installed.
+[Download the Windows setup.exe from Releases](https://github.com/mdaziz-07/BTCordPC/releases). Choose the newest development build. No Rust, Node or Electron installation is needed. Windows requires the Microsoft Edge WebView2 Runtime. The installer is unsigned. Compare its SHA-256 with the adjacent checksum before running.
 
-## Download without installing Rust
+## Music
 
-1. Open [Windows development build](https://github.com/mdaziz-07/BTCordPC/actions/workflows/windows.yml) and select a successful run containing the **windows** job.
-2. Under **Artifacts**, download **BitChord-Dev-Windows-x64** for the standalone executable or **BitChord-Dev-Installer-x64** for the NSIS installer. Extract the ZIP before running. The intermediate react-dist artifact is for CI only.
-3. Windows needs the Microsoft Edge WebView2 Runtime. These development builds are unsigned. Verify the repository, run and artifact digest before testing.
+- Home requests live, anonymous YouTube Music shelves. New, artist pages, playlists and search use the same native transport. Availability depends on the service, location and network.
+- Click a song to use the original player. If streaming fails, the **Open YouTube Music** action opens the provider’s own player in an isolated window. It has separate controls. Provider restrictions and unavailable tracks still apply.
+- The Home and Downloads pages also discover existing files in the Windows Music folder under `BitChord\songs`. Use `Artist - Title.mp3` naming for artist and title display. Files are read in place. Playback depends on WebView2 codec support.
+- Settings → Desktop controls whether closing hides the app to the tray. The tray menu restores or quits BitChord.
 
-For a fresh build, select **Run workflow** on main. GitHub installs all build tools on hosted runners. No Rust, Node, Electron or compiler installation is required on the user's PC.
+The Rust Tauri backend handles the network policy, catalog and media transport, local music discovery and byte ranges, settings, tray and window lifecycle. The pinned [BitChord PC](https://github.com/TeamBitChord/BitChord-PC) React UI, TypeScript player, Web Audio and workers are retained. See [limitations](KNOWN_LIMITATIONS.md).
 
-## Try the shell
+## Build without installing Rust
 
-Open Settings → Desktop. With **Keep in System Tray When Closed** enabled, closing hides the window. Use the tray menu to restore or quit. The preference is stored in a development profile. No Electron profile import runs.
+On [Windows development build](https://github.com/mdaziz-07/BTCordPC/actions/workflows/windows.yml), select **Run workflow** on main. Successful main builds publish a prerelease with the setup executable and checksum. Pull requests only build and test. The standalone executable is also retained as an Actions artifact.
 
-See [build details](BUILD_AND_RELEASE.md), [test results](TEST_RESULTS.md), [limitations](KNOWN_LIMITATIONS.md) and the [migration report](MIGRATION_REPORT.md). The upstream git submodule is pinned. To inspect its source locally use `git submodule update --init reference`.
+See [build details](BUILD_AND_RELEASE.md), [test results](TEST_RESULTS.md), and the [migration report](MIGRATION_REPORT.md). The reference gitlink is pinned. Use `git submodule update --init reference` to inspect it.

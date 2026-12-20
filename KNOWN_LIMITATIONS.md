@@ -1,8 +1,7 @@
-# Limitations of the Windows development shell
+# Windows development limitations
 
-- The original menus and pages can render before their services exist. The bridge negotiates version 1 and advertises no music service capabilities. Calls to unavailable services return unsupported. Home can remain on its loading skeleton because useYouTubeReady requires yt before making the first request. Settings is accessible from the sidebar.
-- YouTube Music, authenticated requests, Spotify, Discord, add-ons, lyrics providers, streaming, downloads, Connect and Listen Together lack verified native replacements. Do not enter credentials or rely on this build for playback.
-- Remote navigation and popups are blocked. Login windows, external browser routing and service-specific request policies still need a secure implementation.
-- The tray has Open and Quit. The media popup, taskbar, hardware keys and first-close notification remain pending. Windows-only exclusive audio stays hidden and unimplemented.
-- Only the tray preference has a native store. There is no Electron data import, signed updater, platform installer validation or macOS/Linux build yet.
-- The original DSP, workers and ONNX assets remain in the frontend. Hardware output, WebView codecs, cache migration, animations, typography and screenshot parity require separate validation.
+- The online catalog is anonymous. Provider changes, network policy, sign-in requirements, geography and rights restrictions may prevent live requests or streaming. Only selected read-only endpoints are supported. The desktop does not grant arbitrary proxies or permission to evaluate remote scripts. The isolated YouTube Music fallback has its own controls and does not sync BitChord’s queue.
+- The Rust library service reads files under Music/BitChord/songs. It does not yet write or delete downloads, read tag art or migrate Electron profiles. Filenames supply title and artist. Format support depends on the WebView runtime. Full non-range requests above 64 MiB are refused.
+- Integrated login, Spotify, Discord, authenticated add-ons, full lyric provider support, Connect, Listen Together, hardware audio and signed updates are incomplete.
+- The tray offers Open and Quit. The media popup, taskbar controls, first-close notification, physical hardware tests and installer lifecycle tests remain open.
+- The original frontend, DSP, workers and ONNX assets remain. macOS, Linux, screenshot equivalence, license review and production signing remain open.

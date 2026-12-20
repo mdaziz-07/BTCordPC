@@ -1,8 +1,17 @@
 // Only the ephemeral runner process receives the WebView2 debugging flag.
+import { mkdirSync, writeFileSync, unlinkSync } from 'node:fs';
+import { join } from 'node:path';
+import { verifyPlayback, wave } from './audio-fixture.mjs';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
+
+assert.ok(process.env.CI_MUSIC, 'Run with CI_MUSIC set to the ephemeral runner Music directory');
+const dir = join(process.env.CI_MUSIC, 'BitChord', 'songs');
+mkdirSync(dir, { recursive: true });
+const fixture = join(dir, 'Playback Check.wav');
+writeFileSync(fixture, wave(), { flag: 'wx' });
 
 const app = spawn('src-tauri/target/release/bitchord.exe', [], {
   env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9765' },
@@ -22,13 +31,37 @@ try {
   page.on('pageerror', e => console.error(e.message));
   await page.waitForURL('https://tauri.localhost/home', { waitUntil: 'domcontentloaded' });
   await page.locator('[aria-label="Maximize"]').waitFor();
+  const files = await page.evaluate(() => window.bitchordDesktop.downloads.list());
+  assert.ok(files.some(file => file.fileName === 'Playback Check.wav'), 'Native music library did not find the WAV');
+  try {
+    await verifyPlayback(page);
+  } catch (error) {
+    const state = await page.evaluate(() => ({
+      route: location.pathname,
+      shelf: Boolean(document.querySelector('section[aria-label="Downloads"]')),
+      audio: window.testAudio && [window.testAudio.readyState, window.testAudio.currentTime, window.testAudio.error?.code],
+    }));
+    console.error('::error::Windows playback failed ' + JSON.stringify(state));
+    throw error;
+  }
+  console.log('::notice::Native file scan, WebView2 audio progression and pause passed');
+  // Hosted networks may be declined by the provider. Distinguish that from the deterministic tests.
+  const feed = page.locator('section[aria-label]:not([aria-label="Downloads"]) ul li');
+  await feed.first().waitFor({ timeout: 25000 }).catch(() => {});
+  const count = await feed.count();
+  if (count) console.log('::notice::Live Home returned ' + count + ' shelf items');
+  else console.log('::warning::No live YouTube Music shelf returned on this runner');
   await page.locator('[aria-label="Settings"]').first().click();
   await page.locator('a[href="/settings/desktop"]').click();
   await page.getByText('Keep in System Tray When Closed', { exact: true }).waitFor();
   assert.equal(await page.evaluate(async () => (await window.bitchordDesktop.settings.get()).closeToTray), true);
   assert.equal(await page.evaluate(async () => (await window.bitchordDesktop.window.state()).fullscreen), false);
   console.log('Home, window controls, Desktop settings and native IPC passed');
+} catch (error) {
+  console.error('::error::' + String(error).split('\n')[0].slice(0, 210));
+  throw error;
 } finally {
   await browser?.close();
   app.kill();
+  unlinkSync(fixture);
 }

@@ -25,10 +25,10 @@ function boot(url = origin, frame = false) {
     },
   };
   window.top = frame ? {} : window;
-  runInNewContext(preload, { window, location: { origin: url }, console });
+  runInNewContext(preload, { window, location: { origin: url, href: url }, console, Request, Response, URL, atob, btoa });
   const request = { id: '1', method: 'ping', channel: BRIDGE_CHANNEL, protocol: BRIDGE_PROTOCOL, direction: 'to-extension', params: {} };
   const send = (data = {}, overrides = {}) => events.get('message')({ source: window, origin, data: { ...request, ...data }, ...overrides });
-  return { api: window.bitchordDesktop, calls, replies, send, events };
+  return { window, api: window.bitchordDesktop, calls, replies, send, events };
 }
 
 test('no preload in other origins or frames', () => {
@@ -42,7 +42,7 @@ test('the pinned bridge recognizes the correlated handshake', async () => {
   assert.ok(isBridgeResponse(replies[0]));
   assert.equal(replies[0].id, '1');
   assert.equal(replies[0].result.version, '0.1.0');
-  assert.equal(replies[0].result.capabilities.length, 0);
+  assert.equal(replies[0].result.capabilities.join(','), 'yt');
 });
 
 test('foreign, malformed or unavailable requests cannot dispatch IPC', async () => {
@@ -68,4 +68,43 @@ test('window API translates actions and disposes resize listeners', async () => 
   assert.equal(events.has('resize'), false);
   await api.settings.set({ closeToTray: false });
   assert.equal(calls.at(-1).args.change.closeToTray, false);
+});
+
+test('anonymous browse passes the original JSON and excludes caller credentials', async () => {
+  const { window } = boot();
+  const url = 'https://music.youtube.com/youtubei/v1/browse';
+  const body = JSON.stringify({ browseId: 'FEmusic_home' });
+  window.__TAURI__.core.invoke = async (command, { request }) => {
+    assert.equal(command, 'music_v1');
+    assert.deepEqual({ ...request }, { url, body, method: 'POST', range: null });
+    return { status: 200, headers: {}, body: readFileSync('reference/fixtures/innertube/browse-home.json', 'utf8') };
+  };
+  const result = await window.fetch(url, { method: 'POST', headers: { authorization: 'not forwarded' }, body });
+  const feed = await result.json();
+  assert.ok(feed.contents.singleColumnBrowseResultsRenderer.tabs.length);
+});
+
+test('media byte ranges and failures survive the transport', async () => {
+  const { window } = boot();
+  const url = 'https://rr1.googlevideo.com/videoplayback';
+  window.__TAURI__.core.invoke = async (_, { request }) => {
+    assert.equal(request.range, 'bytes=10-12');
+    return { status: 206, headers: { 'content-range': 'bytes 10-12/60' }, binary: true, body: 'AP8B' };
+  };
+  const result = await window.fetch(url, { headers: { Range: 'bytes=10-12' } });
+  assert.equal(result.status, 206);
+  assert.equal(result.url, url);
+  assert.equal(result.headers.get('content-range'), 'bytes 10-12/60');
+  assert.deepEqual([...new Uint8Array(await result.arrayBuffer())], [0, 255, 1]);
+  window.__TAURI__.core.invoke = async () => ({ status: 403, body: 'denied', headers: {} });
+  assert.equal((await window.fetch(url)).status, 403);
+});
+
+test('abort discards an outstanding native media response', async () => {
+  const { window } = boot();
+  const controller = new AbortController();
+  window.__TAURI__.core.invoke = () => new Promise(() => {});
+  const pending = window.fetch('https://r.googlevideo.com/videoplayback', { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
 });

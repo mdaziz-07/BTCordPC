@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "BitChord Dev",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "io.github.mdaziz-07.bitchord.dev",
   "build": { "frontendDist": "../reference/app/dist" },
   "app": {
@@ -22,9 +22,9 @@
       "capabilities": [{
         "identifier": "primary",
         "windows": ["main"],
-        "permissions": ["allow-window-v1", "allow-settings-v1", "allow-runtime-v1"]
+        "permissions": ["allow-window-v1", "allow-settings-v1", "allow-runtime-v1", "allow-music-v1","allow-open-music-v1","allow-songs-v1","allow-song-exists-v1"]
       }],
-      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: https:; worker-src 'self' blob:; connect-src 'self' ipc: https://ipc.localhost https: wss: blob:; object-src 'none'; base-uri 'none'; frame-src 'none'"
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: data: https:; worker-src 'self' blob:; connect-src 'self' ipc: https://ipc.localhost https: wss: blob: data:; object-src 'none'; base-uri 'none'; frame-src 'none'"
     }
   },
   "bundle": {

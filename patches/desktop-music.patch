@@ -1,0 +1,205 @@
+diff --git a/app/src/data/music/api.ts b/app/src/data/music/api.ts
+index 6f7f382..8d9cbb0 100644
+--- a/app/src/data/music/api.ts
++++ b/app/src/data/music/api.ts
+@@ -1,6 +1,6 @@
+ import type { YTMusic, YTNodes } from 'youtubei.js/web';
+ import type { Candidate } from '@/playback/queue/builder';
+-import { getInnertube, getMusicClient, getSignedInnertube } from '@/playback/youtube/innertube';
++import { getMusicClient, getSignedInnertube } from '@/playback/youtube/innertube';
+ import { isExactArtistMatch, normalizedArtistName } from '@/lib/artistCredits';
+ import { best, queries, type MatchTarget } from '@/data/match/trackMatcher';
+ import { LIBRARY_SECTIONS, LIKED_MUSIC_PLAYLIST, type LibrarySection } from './library';
+@@ -69,7 +69,11 @@ async function homeBrowse(
+ 
+ export async function fetchHome(): Promise<Paged<Shelf[]>> {
+   const yt = await getMusicClient();
+-  return homeBrowse(yt, { browseId: 'FEmusic_home' });
++  const home = await homeBrowse(yt, { browseId: 'FEmusic_home' });
++  if (home.data.length) return home;
++  const data = await fetchExplore();
++  if (!data.length) throw new Error('YouTube Music returned no shelves.');
++  return { data, next: null };
+ }
+ 
+ /** The New page: YouTube Music's Explore, minus its podcast and mood carousels (mappers drop those). */
+@@ -80,7 +84,7 @@ export async function fetchExplore(): Promise<Shelf[]> {
+ 
+ /** Moods & genres, read raw because YouTube.js drops the tiles' colours. */
+ export async function fetchCategories(): Promise<CategoryGroup[]> {
+-  const yt = await getInnertube();
++  const yt = await getMusicClient();
+   const response = await yt.actions.execute('/browse', { browseId: 'FEmusic_moods_and_genres', client: 'YTMUSIC' });
+   return mapCategories(response.data);
+ }
+@@ -114,7 +118,7 @@ export async function fetchWatchNext(videoId: string, signedIn: boolean): Promis
+ }
+ 
+ export async function fetchSuggestions(input: string): Promise<Suggestions> {
+-  const yt = await getInnertube();
++  const yt = await getMusicClient();
+   return mapSuggestions(await yt.music.getSearchSuggestions(input));
+ }
+ 
+diff --git a/app/src/desktop.ts b/app/src/desktop.ts
+index e0ea0f4..7800654 100644
+--- a/app/src/desktop.ts
++++ b/app/src/desktop.ts
+@@ -187,6 +187,7 @@ export interface ListedDownloadFile {
+ 
+ interface DesktopApi {
+   platform: string;
++  openMusic?: (videoId?: string) => Promise<void>;
+   deviceHeading?: () => Promise<string | null>;
+   settings: {
+     get(): Promise<DesktopSettings>;
+@@ -197,6 +198,7 @@ interface DesktopApi {
+   };
+   downloads?: {
+     /** Saves into Music/BitChord/songs; the full path, or null when refused. */
++    localUrl?(name: string): string;
+     save(name: string, extension: string, bytes: Uint8Array): Promise<string | null>;
+     /** Saves lyrics (`.ttml` or `.lrc`) into Music/BitChord/lyrics; the full path, or null when refused. */
+     saveLyrics?(name: string, extension: 'ttml' | 'lrc', content: string): Promise<string | null>;
+diff --git a/app/src/pages/HomePage.tsx b/app/src/pages/HomePage.tsx
+index 10424f4..bfc676a 100644
+--- a/app/src/pages/HomePage.tsx
++++ b/app/src/pages/HomePage.tsx
+@@ -1,4 +1,7 @@
+ import { useEffect, useRef } from 'react';
++import { desktop } from '@/desktop';
++import { useDownloads } from '@/playback/downloadedStore';
++import { syncDownloadsWithDisk } from '@/playback/download';
+ import { PageHeader } from '@/components/PageHeader';
+ import { Shelves, TrackShelf } from '@/components/music/ShelfView';
+ import { LoadError, LoadMoreError, NeedsExtension } from '@/components/music/States';
+@@ -28,6 +31,12 @@ export default function HomePage() {
+   const { missing } = useYouTubeReady();
+   const home = useHome();
+   const recent = useRecentlyPlayed();
++  const meta = useDownloads((state) => state.meta);
++  useEffect(() => { if (desktop?.downloads?.list) void syncDownloadsWithDisk(); }, []);
++  const local = Object.values(meta).slice(0, 20).map((item) => item.track);
++  const library = desktop?.downloads?.list && local.length > 0
++    ? <TrackShelf title="Downloads" to="/downloads" tracks={local} source={{ title: 'Downloads', type: 'library' }} />
++    : null;
+   const sentinel = useRef<HTMLDivElement>(null);
+ 
+   // Loads the next shelves before the bottom comes into view; after a failed
+@@ -49,6 +58,7 @@ export default function HomePage() {
+     return (
+       <>
+         <PageHeader title="Home" />
++        {library}
+         <NeedsExtension />
+       </>
+     );
+@@ -58,11 +68,17 @@ export default function HomePage() {
+     return (
+       <>
+         <PageHeader title="Home" />
++        {library}
+         <LoadError error={home.error} onRetry={() => void home.refetch()} />
++        {desktop?.openMusic && (
++          <button className="mx-auto block type-callout-emphasized text-key" onClick={() => void desktop?.openMusic?.()}>
++            Open YouTube Music
++          </button>
++        )}
+       </>
+     );
+   }
+-  if (!home.data) return <HomeSkeleton />;
++  if (!home.data) return library ? <><PageHeader title="Home" />{library}</> : <HomeSkeleton />;
+ 
+   // YouTube's feed can carry its own, older Recently Played; the history wins, as on the phone.
+   const shelves = home.data.pages
+@@ -72,6 +88,7 @@ export default function HomePage() {
+     <>
+       <PageHeader title="Home" />
+       {recent.length > 0 && <TrackShelf title={RECENT_TITLE} to="/library/recent" tracks={recent} source={RECENT_SOURCE} />}
++      {library}
+       <Shelves shelves={shelves} />
+       <div ref={sentinel} />
+       {home.isFetchingNextPage && <ShelfSkeleton kind="square" />}
+diff --git a/app/src/playback/downloadedStore.ts b/app/src/playback/downloadedStore.ts
+index 25a1092..77ef43c 100644
+--- a/app/src/playback/downloadedStore.ts
++++ b/app/src/playback/downloadedStore.ts
+@@ -114,6 +114,7 @@ export function setDownloadedEntry(videoId: string, path: string | null, entryMe
+ /** Custom scheme URL served directly from `Music/BitChord/songs` by the desktop main process. */
+ export function localDownloadUrlForPath(savedPath: string): string {
+   const fileName = savedPath.split(/[/\\]/).pop() ?? savedPath;
++  if (desktop?.downloads?.localUrl) return desktop.downloads.localUrl(fileName);
+   return `bitchord-local://track/${encodeURIComponent(fileName)}`;
+ }
+ 
+diff --git a/app/src/playback/youtube/innertube.ts b/app/src/playback/youtube/innertube.ts
+index e5a4464..41678aa 100644
+--- a/app/src/playback/youtube/innertube.ts
++++ b/app/src/playback/youtube/innertube.ts
+@@ -10,6 +10,8 @@ import { trackLog } from '../trackLog';
+  * (extension/lib/rules.ts).
+  */
+ let instance: Promise<Innertube> | null = null;
++// A player bootstrap failure must never prevent Home or Search loading.
++let catalog: Promise<Innertube> | null = null;
+ 
+ export function getInnertube(): Promise<Innertube> {
+   instance ??= create().catch((error: unknown) => {
+@@ -50,7 +52,12 @@ export async function getMusicClient(): Promise<Innertube> {
+   // A failed auth read browses anonymously, and says so, so the answer that
+   // does come later reloads what was read meanwhile (useYtAuth.adopt).
+   noteMusicIdentity(auth ? identityOf(auth) : 'anonymous');
+-  return auth?.signedIn ? getSignedInnertube() : getInnertube();
++  if (auth?.signedIn) return getSignedInnertube();
++  catalog ??= create(simpleRequestFetch, false).catch((error: unknown) => {
++    catalog = null;
++    throw error;
++  });
++  return catalog;
+ }
+ 
+ /** The Android Music version YouTube currently serves timed lyrics to. */
+@@ -186,7 +193,7 @@ async function isFirstRun(): Promise<boolean> {
+   }
+ }
+ 
+-async function create(fetch: typeof globalThis.fetch = simpleRequestFetch): Promise<Innertube> {
++async function create(fetch: typeof globalThis.fetch = simpleRequestFetch, retrievePlayer = true): Promise<Innertube> {
+   const started = performance.now();
+   const { Innertube, Platform, UniversalCache } = await import('youtubei.js/web');
+ 
+@@ -199,12 +206,12 @@ async function create(fetch: typeof globalThis.fetch = simpleRequestFetch): Prom
+     return new Function(`${data.output}\nreturn { ${properties.join(', ')} }`)();
+   };
+ 
+-  const firstRun = await isFirstRun();
++  const firstRun = retrievePlayer && await isFirstRun();
+   try {
+     const yt = await Innertube.create({
+-      cache: new UniversalCache(true),
++      ...(retrievePlayer && { cache: new UniversalCache(true) }),
+       fetch,
+-      retrieve_player: true,
++      retrieve_player: retrievePlayer,
+     });
+     const client = yt.session.context.client;
+     trackLog.i(
+diff --git a/app/src/state/player.ts b/app/src/state/player.ts
+index 4538e07..5dd990a 100644
+--- a/app/src/state/player.ts
++++ b/app/src/state/player.ts
+@@ -1476,6 +1476,13 @@ async function startAt(
+     if (token !== loadToken || (error instanceof Error && error.name === 'SupersededError')) return;
+     const message = error instanceof Error ? error.message : String(error);
+     usePlayer.setState({ status: 'error', error: message });
++    const videoId = entry.track.videoId;
++    if (!auto && autoplay && desktop?.openMusic && /^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
++      toast('Couldn’t stream this track here.', {
++        label: 'Open YouTube Music',
++        run: () => void desktop?.openMusic?.(videoId),
++      }, 12000);
++    }
+     // A track the player reached on its own that can't play is skipped, as on the phone.
+     if (auto && planNext(true)) {
+       trackLog.w(`skipping: ${message}`, entry.track.videoId);
