@@ -1,0 +1,28 @@
+# Verification record
+
+## Pinned baseline
+
+- All four workspace type checks passed. The frozen pnpm install and app build succeeded. The Electron main process, preload and tray bundles also built in Linux.
+- 553 Vitest tests passed across 95 files in the cloud checkout. This includes 491 app, 58 Electron desktop and 4 shared tests. The extension has no separate test script. Initial Electron download failure was resolved using the environment proxy and system certificate store. A background YouTube DNS failure was logged during the successful suite. These results provide no live service evidence.
+- The [initial frontend CI run](https://github.com/mdaziz-07/BTCordPC/actions/runs/50658387279) passed with the upstream development server URL fallback.
+
+## Migration checks
+
+- Four Node tests cover the local origin and frame guard, shared handshake shape, malformed and unsupported calls, native command translation and listener cleanup.
+- Windows MSVC target cargo check with tests and custom-protocol passed on the Linux build machine. Rustfmt passed.
+- An isolated Chromium test with a test-only IPC harness verified the pinned selectors and navigation to Desktop settings. This is independent of the native WebView2 smoke test.
+
+## Outstanding
+
+No physical Windows 10 or 11 PC, audio device, paired phone, login, media session, installer lifecycle or signed update was tested. No screenshot equivalence or measured performance gain is claimed.
+
+## Windows build a2734e7
+
+[Run 50658755293](https://github.com/mdaziz-07/BTCordPC/actions/runs/50658755293) built commit `a2734e701b121a7698fb5f06b49c831a348752f8` on Windows Server 2022. The four Rust tests cover navigation origin policy, fullscreen payloads, tray preference replacement and invalid settings data. The runner passed the Rust suite, generated NSIS and launched the standalone executable. Playwright connected to the real WebView2 process and verified the Home redirect, maximize button, Settings → Desktop navigation, default close-to-tray preference and native fullscreen state.
+
+GitHub reported these SHA-256 digests for the uploaded ZIP archives. Sign in to GitHub to download them. Artifact links expire per repository retention policy.
+
+|Artifact|Archive bytes|SHA-256|
+|---|---:|---|
+|[Standalone](https://github.com/mdaziz-07/BTCordPC/actions/runs/50658755293/artifacts/17379820875)|29,861,855|`ba06bf82512e8a1a9b2f5e6655abad9116c1a0b14aec6ceb061092d1131bcc84`|
+|[NSIS installer](https://github.com/mdaziz-07/BTCordPC/actions/runs/50658755293/artifacts/17379741748)|29,387,357|`fa50bdc24dfb292168083e597a55b76945071bf4f5179871c3f0d816a5769a62`|

@@ -1,0 +1,3 @@
+# Performance comparison
+
+No paired measurements yet. CI time and artifact sizes do not establish runtime improvements. Compare Electron 1.11.0 and the matching Tauri revision on the same PC with the same profile state, DPI, power policy and tracks. Record OS, WebView version, CPU and audio hardware. For each revision collect ten cold starts to usable Home, median and p95, idle process-tree private bytes and CPU over 60 seconds, input latency during analysis, audio underruns, and installed bytes. Repeat for hidden playback and after closing and restoring the tray. Record unsupported scenarios separately.

@@ -1,6 +1,6 @@
 # Source audit and architecture
 
-The reference gitlink pins [TeamBitChord/BitChord-PC main, desktop 1.11.0](https://github.com/TeamBitChord/BitChord-PC/tree/36bc8d4d158772dfaee53840d02e828d2913e8a2). Paths below are relative to reference/. The pin preserves all 494 tracked files including the pnpm 12.11.2 workspace, lyrics patch and 96 test files. Use `git -C reference ls-files` for the exact manifest. Keep upstream unmodified for comparisons.
+The reference gitlink pins [TeamBitChord/BitChord-PC main, desktop 1.11.0](https://github.com/TeamBitChord/BitChord-PC/tree/36bc8d4d158772dfaee53840d02e828d2913e8a2). Paths below are relative to reference/. The pin preserves all 494 tracked files including the pnpm 12.11.2 workspace, lyrics patch and 95 Vitest files plus an Automix self-test. Use `git -C reference ls-files` for the exact manifest. Keep upstream unmodified for comparisons.
 
 | Area | Files | Execution boundary |
 |---|---:|---|

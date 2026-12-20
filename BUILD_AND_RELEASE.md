@@ -1,0 +1,14 @@
+# Building on GitHub
+
+[windows.yml](.github/workflows/windows.yml) runs on pushes to main, pull requests and manual dispatch. It needs read access to the repository and public dependency registries. It does not release software or upload credentials.
+
+1. Ubuntu checks out the gitlink, installs Node 24 and the pinned pnpm version, performs a frozen install and runs the upstream type checks and tests. Vite builds the React workspace once.
+2. The workflow passes app/dist to the Windows runner. It runs npm ci from the root lockfile, tests the initialization script, installs stable Rust and rustfmt, checks formatting and executes the Rust tests in release mode using Cargo.lock.
+3. Tauri embeds those assets and creates the executable and NSIS package. The runner launches the executable with a process-specific WebView2 debugging flag. Playwright connects on loopback, checks the Home redirect, opens Desktop settings and reads native state. The flag is absent in normal launches.
+4. Successful Windows runs upload separate ZIP artifacts for the executable and installer. GitHub retains them according to repository policy. Rebuild if they expire.
+
+The upstream Vite config requires VITE_PARTY_SERVER_URL. For development CI we use the upstream checks.yml reserved example address unless the repository variable of the same name is set. No private values belong there. A working endpoint and compatibility tests are required for Listen Together. Add-on verification needs a separate native service configuration in a future phase.
+
+## Release gates
+
+No automatic update or public release job is enabled. Before distributing a release, review licenses and model rights, provide corresponding source and notices, establish signing and update verification, complete migration and platform tests, and validate installation, upgrades and uninstall on clean machines.
