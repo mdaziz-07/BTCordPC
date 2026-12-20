@@ -1,0 +1,12 @@
+{
+  "name": "bitchord-tauri",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "build": "tauri build --bundles nsis"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1",
+    "playwright-core": "1.66.1"
+  }
+}

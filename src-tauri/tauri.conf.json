@@ -1,0 +1,35 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "BitChord Dev",
+  "version": "0.1.0",
+  "identifier": "io.github.mdaziz-07.bitchord.dev",
+  "build": { "frontendDist": "../reference/app/dist" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{
+      "label": "main",
+      "create": false,
+      "title": "BitChord",
+      "width": 1280,
+      "height": 820,
+      "minWidth": 760,
+      "minHeight": 560,
+      "decorations": false,
+      "useHttpsScheme": true,
+      "backgroundColor": "#000000"
+    }],
+    "security": {
+      "capabilities": [{
+        "identifier": "primary",
+        "windows": ["main"],
+        "permissions": ["allow-window-v1", "allow-settings-v1", "allow-runtime-v1"]
+      }],
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: https:; worker-src 'self' blob:; connect-src 'self' ipc: https://ipc.localhost https: wss: blob:; object-src 'none'; base-uri 'none'; frame-src 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico", "icons/icon.png"]
+  }
+}
