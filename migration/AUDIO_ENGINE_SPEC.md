@@ -1,0 +1,3 @@
+# Audio compatibility
+
+Keep app/src/playback/youtube/resolver.ts and engine.ts, the Shaka adapter and video deck. Preserve queue tiers and the 10-second previous threshold in queue/timeline.ts. Test the 0/3/6/9/12 s crossfade settings on preload, cancellation and recovery. Automix needs beat/key analysis, phrase alignment, stretch, EQ swaps and lyric handoff. Check beatgrid drift and unsuitable-track fallback independently. Karaoke requires the worklet and model with real attenuation. Hidden WASAPI stays off pending endpoint and sample-path verification. A WebView build proves none of these audio properties.

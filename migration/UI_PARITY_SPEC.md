@@ -1,0 +1,3 @@
+# UI baseline
+
+app/src/pageRegistry.tsx registers 25 lazy pages and a wildcard. routes.tsx replaces / with /home. Retain original skeletons, desktop gates, keyboard shortcuts, DM Sans, sidebar, tint, player, dialogs and CSS. Compare at 1280×820 and 760×560 logical pixels at equal DPI, theme, account, media and animation phase. Capture light, dark, system, reduced motion, focus, hover, collapsed sidebar and fullscreen. Mask only documented varying media rectangles. Require ≥98% of unmasked pixels within 8 channel values of the reference and review geometry, glyphs and motion separately. No baseline captures yet.
