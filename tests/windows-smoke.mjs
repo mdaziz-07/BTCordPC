@@ -51,6 +51,26 @@ try {
   const count = await feed.count();
   if (count) console.log('::notice::Live Home returned ' + count + ' shelf items');
   else console.log('::warning::No live YouTube Music shelf returned on this runner');
+  // An optional service probe. No accounts, hard-coded media or test replies.
+  const song = feed.locator('button[aria-label^="Play "]').first();
+  if (await song.count()) {
+    await page.evaluate(() => {
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function (...args) {
+        if (this instanceof HTMLAudioElement && !this.src.startsWith('https://song.localhost/')) {
+          window.onlineAudio = this;
+        }
+        return play.apply(this, args);
+      };
+    });
+    await song.click({ timeout: 5000 }).catch(() => {});
+    const result = await page.waitForFunction(() => {
+      if (window.onlineAudio?.currentTime > 0.5 && !window.onlineAudio.paused) return 'playing';
+      if (document.querySelector('[role="status"] button')?.textContent === 'Open YouTube Music') return 'fallback';
+    }, null, { timeout: 30000 }).then(value => value.jsonValue()).catch(() => 'timeout');
+    if (result === 'playing') console.log('::notice::Live online audio advanced on the BitChord deck');
+    else console.log('::warning::Online playback result on this runner: ' + result);
+  }
   await page.locator('[aria-label="Settings"]').first().click();
   await page.locator('a[href="/settings/desktop"]').click();
   await page.getByText('Keep in System Tray When Closed', { exact: true }).waitFor();

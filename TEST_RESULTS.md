@@ -26,3 +26,11 @@ GitHub reported these SHA-256 digests for the uploaded ZIP archives. Sign in to 
 |---|---:|---|
 |[Standalone](https://github.com/mdaziz-07/BTCordPC/actions/runs/50658755293/artifacts/17379820875)|29,861,855|`ba06bf82512e8a1a9b2f5e6655abad9116c1a0b14aec6ceb061092d1131bcc84`|
 |[NSIS installer](https://github.com/mdaziz-07/BTCordPC/actions/runs/50658755293/artifacts/17379741748)|29,387,357|`fa50bdc24dfb292168083e597a55b76945071bf4f5179871c3f0d816a5769a62`|
+
+## 0.2 music regression checks
+
+The patched frontend passed the upstream type checks, 553 Vitest cases and production Vite build. Seven bridge tests cover handshake, origin isolation, request forwarding, error status, range bytes and cancellation. A separate Chromium test returned 17 items from the pinned anonymous Home capture while the player bootstrap was deliberately unavailable. Clicking a generated PCM track in the Home Downloads shelf advanced the real media clock and pause stopped it. The capture and temporary WAV are test inputs only.
+
+Online service requests were blocked in the Linux workspace. The Windows workflow reports live catalog availability separately from deterministic test results. A successful installer build does not prove every online recording is playable.
+
+[Windows run 50661847274](https://github.com/mdaziz-07/BTCordPC/actions/runs/50661847274) reported 20 live Home shelf items and passed native song discovery, WebView2 audio progression and pause. Its release step rejected the installer archive. The workflow now moves any restored bundle outside the output directory and stages exactly one fresh setup executable before cache save and upload.

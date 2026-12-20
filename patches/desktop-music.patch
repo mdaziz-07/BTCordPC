@@ -42,7 +42,7 @@ index 6f7f382..8d9cbb0 100644
  }
  
 diff --git a/app/src/desktop.ts b/app/src/desktop.ts
-index e0ea0f4..7800654 100644
+index e0ea0f4..558c285 100644
 --- a/app/src/desktop.ts
 +++ b/app/src/desktop.ts
 @@ -187,6 +187,7 @@ export interface ListedDownloadFile {
@@ -53,14 +53,40 @@ index e0ea0f4..7800654 100644
    deviceHeading?: () => Promise<string | null>;
    settings: {
      get(): Promise<DesktopSettings>;
-@@ -197,6 +198,7 @@ interface DesktopApi {
+@@ -196,8 +197,10 @@ interface DesktopApi {
+     root(): Promise<string>;
    };
    downloads?: {
-     /** Saves into Music/BitChord/songs; the full path, or null when refused. */
++    /** A media URL for a verified local file on the Rust desktop. */
 +    localUrl?(name: string): string;
-     save(name: string, extension: string, bytes: Uint8Array): Promise<string | null>;
+     /** Saves into Music/BitChord/songs; the full path, or null when refused. */
+-    save(name: string, extension: string, bytes: Uint8Array): Promise<string | null>;
++    save?(name: string, extension: string, bytes: Uint8Array): Promise<string | null>;
      /** Saves lyrics (`.ttml` or `.lrc`) into Music/BitChord/lyrics; the full path, or null when refused. */
      saveLyrics?(name: string, extension: 'ttml' | 'lrc', content: string): Promise<string | null>;
+     /** Reads sidecar lyrics (`.ttml` or `.lrc`) saved in Music/BitChord/lyrics for a downloaded track path. */
+@@ -218,7 +221,7 @@ interface DesktopApi {
+     /** Removes a saved song file (and matching sidecar lyrics) from disk. */
+     remove?(path: string): Promise<boolean>;
+     /** Shows a saved file in the file manager (the songs folder, given null). */
+-    reveal(path: string | null): Promise<boolean>;
++    reveal?(path: string | null): Promise<boolean>;
+   };
+   config?: {
+     get(): Promise<Record<string, unknown>>;
+diff --git a/app/src/pages/DownloadsPage.tsx b/app/src/pages/DownloadsPage.tsx
+index 8d0cb9f..c7d578d 100644
+--- a/app/src/pages/DownloadsPage.tsx
++++ b/app/src/pages/DownloadsPage.tsx
+@@ -1321,7 +1321,7 @@ export default function DownloadsPage() {
+               icon={<FolderOpen size={17} />}
+               onSelect={() => {
+                 setMoreAnchor(null);
+-                void desktop!.downloads!.reveal(null);
++                void desktop?.downloads?.reveal?.(null);
+               }}
+             >
+               Open Songs Folder
 diff --git a/app/src/pages/HomePage.tsx b/app/src/pages/HomePage.tsx
 index 10424f4..bfc676a 100644
 --- a/app/src/pages/HomePage.tsx
@@ -121,6 +147,30 @@ index 10424f4..bfc676a 100644
        <Shelves shelves={shelves} />
        <div ref={sentinel} />
        {home.isFetchingNextPage && <ShelfSkeleton kind="square" />}
+diff --git a/app/src/playback/download.ts b/app/src/playback/download.ts
+index bd69224..0be85ea 100644
+--- a/app/src/playback/download.ts
++++ b/app/src/playback/download.ts
+@@ -576,7 +576,7 @@ async function save(
+   silent = false,
+ ): Promise<void> {
+   const now = Date.now();
+-  if (desktop?.downloads) {
++  if (desktop?.downloads?.save) {
+     const path = await desktop.downloads.save(name, ext, bytes);
+     if (!path) throw new Error('the app refused the file');
+     const [lyricsExt, animatedArtExt] = await Promise.all([
+@@ -591,8 +591,8 @@ async function save(
+       lyricsExt,
+       animatedArtExt,
+     });
+-    if (!silent) {
+-      toast(`Downloaded “${name}”`, { label: 'Show', run: () => void desktop!.downloads!.reveal(path) }, 5000);
++    if (!silent && desktop.downloads.reveal) {
++      toast(`Downloaded “${name}”`, { label: 'Show', run: () => void desktop?.downloads?.reveal?.(path) }, 5000);
+     }
+     return;
+   }
 diff --git a/app/src/playback/downloadedStore.ts b/app/src/playback/downloadedStore.ts
 index 25a1092..77ef43c 100644
 --- a/app/src/playback/downloadedStore.ts
