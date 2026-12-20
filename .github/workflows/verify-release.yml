@@ -1,0 +1,48 @@
+name: Verify released Windows installer
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Windows prerelease tag
+        required: true
+        default: v0.2.0-build.5.1
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verify-release.yml', 'tests/release/**']
+
+permissions:
+  contents: read
+
+jobs:
+  installed:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Fetch release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || 'v0.2.0-build.5.1' }}
+        run: |
+          if ($env:TAG -notmatch '^v[0-9.]+-build\.[0-9]+\.[0-9]+$') { throw "Expected a Windows build tag" }
+          gh release download $env:TAG -p '*-setup.exe*' -D setup
+      - name: Check digest and install on the temporary runner
+        run: |
+          $file = Get-Item setup/*-setup.exe
+          $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash
+          if ($hash -ne (Get-Content "$($file.FullName).sha256").Split(' ')[0]) { throw 'Installer digest mismatch' }
+          $result = Start-Process $file.FullName -ArgumentList '/S', '/D=C:\BitChordCheck' -Wait -PassThru
+          if ($result.ExitCode -ne 0) { throw 'Installer failed' }
+          $app = Get-ChildItem 'C:\BitChordCheck' -Filter '*.exe' | Where-Object Name -NotLike '*uninstall*' | Select-Object -First 1
+          if (!$app) { throw 'No installed executable' }
+          "BC_INSTALLED=$($app.FullName)" >> $env:GITHUB_ENV
+      - name: Check playback in installed app
+        run: |
+          $env:CI_MUSIC = [Environment]::GetFolderPath('MyMusic', 'Create')
+          node tests/windows-smoke.mjs

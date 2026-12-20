@@ -13,7 +13,7 @@ mkdirSync(dir, { recursive: true });
 const fixture = join(dir, 'Playback Check.wav');
 writeFileSync(fixture, wave(), { flag: 'wx' });
 
-const app = spawn('src-tauri/target/release/bitchord.exe', [], {
+const app = spawn(process.env.BC_INSTALLED || 'src-tauri/target/release/bitchord.exe', [], {
   env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9765' },
   stdio: 'inherit',
 });
@@ -31,6 +31,7 @@ try {
   page.on('pageerror', e => console.error(e.message));
   await page.waitForURL('https://tauri.localhost/home', { waitUntil: 'domcontentloaded' });
   await page.locator('[aria-label="Maximize"]').waitFor();
+  if (process.env.BC_INSTALLED) await (await import('./release/observe.mjs')).observe(page);
   const files = await page.evaluate(() => window.bitchordDesktop.downloads.list());
   assert.ok(files.some(file => file.fileName === 'Playback Check.wav'), 'Native music library did not find the WAV');
   try {
