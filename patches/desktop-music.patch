@@ -88,10 +88,10 @@ index 8d0cb9f..c7d578d 100644
              >
                Open Songs Folder
 diff --git a/app/src/pages/HomePage.tsx b/app/src/pages/HomePage.tsx
-index 10424f4..bfc676a 100644
+index 10424f4..60eadb2 100644
 --- a/app/src/pages/HomePage.tsx
 +++ b/app/src/pages/HomePage.tsx
-@@ -1,4 +1,7 @@
+@@ -1,8 +1,11 @@
  import { useEffect, useRef } from 'react';
 +import { desktop } from '@/desktop';
 +import { useDownloads } from '@/playback/downloadedStore';
@@ -99,7 +99,33 @@ index 10424f4..bfc676a 100644
  import { PageHeader } from '@/components/PageHeader';
  import { Shelves, TrackShelf } from '@/components/music/ShelfView';
  import { LoadError, LoadMoreError, NeedsExtension } from '@/components/music/States';
-@@ -28,6 +31,12 @@ export default function HomePage() {
+-import { useHome, useLibrary, useYouTubeReady } from '@/data/music/queries';
++import { useHome, useLibrary, usePlaylist, useYouTubeReady } from '@/data/music/queries';
+ import type { Track } from '@/data/music/types';
+ import { HomeSkeleton } from '@/skeletons/PageSkeletons';
+ import { ShelfSkeleton } from '@/skeletons/ShelfSkeleton';
+@@ -23,11 +26,33 @@ function useRecentlyPlayed(): Track[] {
+   return first.filter((t) => !seen.has(t.videoId) && seen.add(t.videoId)).slice(0, RECENT_LIMIT);
+ }
+ 
++// Signed-out Home sometimes contains only playlists. Surface songs from
++// the first recommendation using the same query and queue as its detail page.
++function RecommendedTracks({ id, title }: { id: string; title: string }) {
++  const playlist = usePlaylist(id);
++  const tracks = playlist.data?.pages[0]?.tracks;
++  if (!tracks?.length) return null;
++  return (
++    <TrackShelf
++      title={title}
++      to={`/playlist/${encodeURIComponent(id)}`}
++      tracks={tracks.slice(0, 20)}
++      source={{ title, type: 'playlist', id }}
++    />
++  );
++}
++
+ /** YouTube Music's home feed, as Apple's Home: shelf after shelf, more as you scroll. */
+ export default function HomePage() {
    const { missing } = useYouTubeReady();
    const home = useHome();
    const recent = useRecentlyPlayed();
@@ -112,7 +138,7 @@ index 10424f4..bfc676a 100644
    const sentinel = useRef<HTMLDivElement>(null);
  
    // Loads the next shelves before the bottom comes into view; after a failed
-@@ -49,6 +58,7 @@ export default function HomePage() {
+@@ -49,6 +74,7 @@ export default function HomePage() {
      return (
        <>
          <PageHeader title="Home" />
@@ -120,7 +146,7 @@ index 10424f4..bfc676a 100644
          <NeedsExtension />
        </>
      );
-@@ -58,11 +68,17 @@ export default function HomePage() {
+@@ -58,20 +84,32 @@ export default function HomePage() {
      return (
        <>
          <PageHeader title="Home" />
@@ -139,11 +165,18 @@ index 10424f4..bfc676a 100644
  
    // YouTube's feed can carry its own, older Recently Played; the history wins, as on the phone.
    const shelves = home.data.pages
-@@ -72,6 +88,7 @@ export default function HomePage() {
+     .flatMap((page) => page.data)
+     .filter((shelf) => !(recent.length > 0 && shelf.title.trim().toLowerCase() === RECENT_TITLE.toLowerCase()));
++  const items = home.data.pages[0]?.data.flatMap((shelf) => shelf.items) ?? [];
++  const recommended = items.some((item) => item.kind === 'song' || item.kind === 'video')
++    ? undefined
++    : items.find((item) => item.kind === 'playlist');
+   return (
      <>
        <PageHeader title="Home" />
        {recent.length > 0 && <TrackShelf title={RECENT_TITLE} to="/library/recent" tracks={recent} source={RECENT_SOURCE} />}
 +      {library}
++      {recommended && <RecommendedTracks id={recommended.id} title={recommended.title} />}
        <Shelves shelves={shelves} />
        <div ref={sentinel} />
        {home.isFetchingNextPage && <ShelfSkeleton kind="square" />}
@@ -184,7 +217,7 @@ index 25a1092..77ef43c 100644
  }
  
 diff --git a/app/src/playback/youtube/innertube.ts b/app/src/playback/youtube/innertube.ts
-index e5a4464..41678aa 100644
+index e5a4464..9b1b4e7 100644
 --- a/app/src/playback/youtube/innertube.ts
 +++ b/app/src/playback/youtube/innertube.ts
 @@ -10,6 +10,8 @@ import { trackLog } from '../trackLog';
@@ -219,22 +252,35 @@ index e5a4464..41678aa 100644
    const started = performance.now();
    const { Innertube, Platform, UniversalCache } = await import('youtubei.js/web');
  
-@@ -199,12 +206,12 @@ async function create(fetch: typeof globalThis.fetch = simpleRequestFetch): Prom
+@@ -199,12 +206,13 @@ async function create(fetch: typeof globalThis.fetch = simpleRequestFetch): Prom
      return new Function(`${data.output}\nreturn { ${properties.join(', ')} }`)();
    };
  
 -  const firstRun = await isFirstRun();
-+  const firstRun = retrievePlayer && await isFirstRun();
++  const firstRun = retrievePlayer && (await isFirstRun());
++  const cache = retrievePlayer ? new UniversalCache(true) : null;
    try {
      const yt = await Innertube.create({
 -      cache: new UniversalCache(true),
-+      ...(retrievePlayer && { cache: new UniversalCache(true) }),
++      ...(cache && { cache }),
        fetch,
 -      retrieve_player: true,
 +      retrieve_player: retrievePlayer,
      });
      const client = yt.session.context.client;
      trackLog.i(
+@@ -215,8 +223,9 @@ async function create(fetch: typeof globalThis.fetch = simpleRequestFetch): Prom
+   } catch (error) {
+     // YouTube.js falls back to a locally generated session when /sw.js_data
+     // fails on the very first run, and those sessions fail playback later.
+-    // Dropping its cache makes the next start retry for real (Kira does this).
+-    if (firstRun) indexedDB.deleteDatabase('youtubei.js');
++    // An open IndexedDB handle can block deletion and stall every subsequent
++    // load. Invalidate only the failed session, leaving other caches intact.
++    if (firstRun && cache) await cache.remove('innertube_session_data').catch(() => {});
+     trackLog.e(`InnerTube failed to start: ${String(error)}`);
+     throw error;
+   }
 diff --git a/app/src/state/player.ts b/app/src/state/player.ts
 index 4538e07..5dd990a 100644
 --- a/app/src/state/player.ts

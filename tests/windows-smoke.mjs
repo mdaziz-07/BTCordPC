@@ -53,7 +53,9 @@ try {
   else console.log('::warning::No live YouTube Music shelf returned on this runner');
   // An optional service probe. No accounts, hard-coded media or test replies.
   const song = feed.locator('button[aria-label^="Play "]').first();
+  await song.waitFor({ timeout: 15000 }).catch(() => {});
   if (await song.count()) {
+    console.log('::notice::Live Home returned song rows with play buttons');
     await page.evaluate(() => {
       const play = HTMLMediaElement.prototype.play;
       HTMLMediaElement.prototype.play = function (...args) {
@@ -63,14 +65,28 @@ try {
         return play.apply(this, args);
       };
     });
-    await song.click({ timeout: 5000 }).catch(() => {});
+    await song.click({ timeout: 5000 });
     const result = await page.waitForFunction(() => {
       if (window.onlineAudio?.currentTime > 0.5 && !window.onlineAudio.paused) return 'playing';
       if (document.querySelector('[role="status"] button')?.textContent === 'Open YouTube Music') return 'fallback';
     }, null, { timeout: 30000 }).then(value => value.jsonValue()).catch(() => 'timeout');
     if (result === 'playing') console.log('::notice::Live online audio advanced on the BitChord deck');
-    else console.log('::warning::Online playback result on this runner: ' + result);
-  }
+    else if (result === 'fallback') {
+      console.log('::warning::In-player streaming unavailable on this runner. Checking the provider window.');
+      await page.getByRole('button', { name: 'Open YouTube Music', exact: true }).click({ timeout: 5000 });
+      // A separate incognito WebView2 environment may not expose its page on
+      // the runner's debugging port. Do not infer playback from a window alone.
+      await delay(3500);
+      const provider = browser.contexts().flatMap(c => c.pages()).find(p => p.url().startsWith('https://music.youtube.com/'));
+      if (provider) {
+        const playing = await provider.waitForFunction(() =>
+          Array.from(document.querySelectorAll('video,audio')).some(el => !el.paused && el.currentTime > 0.5),
+          null, { timeout: 12000 }).then(() => true).catch(() => false);
+        if (playing) console.log('::notice::YouTube Music fallback media clock advanced');
+        else console.log('::warning::Playback in the provider window was not confirmed');
+      } else console.log('::warning::Separate provider window could not be inspected');
+    } else console.log('::warning::No confirmed online playback before timeout');
+  } else console.log('::warning::No directly playable Home song row returned');
   await page.locator('[aria-label="Settings"]').first().click();
   await page.locator('a[href="/settings/desktop"]').click();
   await page.getByText('Keep in System Tray When Closed', { exact: true }).waitFor();

@@ -20,7 +20,7 @@ try {
     return route.fulfill({ path }).catch(() => route.abort());
   });
   await page.addInitScript({ path: 'src-tauri/src/preload.js' });
-  await page.addInitScript(home => {
+  await page.addInitScript(({ home, playlist }) => {
     window.__TAURI__ = { core: { invoke: async (cmd, args) => {
       if (cmd === 'runtime_v1') return '0.2.0';
       if (cmd === 'songs_v1') return [{ fileName: 'Playback Check.wav', stem: 'Playback Check', ext: 'wav', path: 'Playback Check.wav', sizeBytes: 529244, mtimeMs: 1 }];
@@ -30,11 +30,17 @@ try {
         if (new URL(url).pathname === '/youtubei/v1/browse' && JSON.parse(body).browseId === 'FEmusic_home') {
           return { status: 200, body: home, headers: { 'content-type': 'application/json' } };
         }
+        if (new URL(url).pathname === '/youtubei/v1/browse' && JSON.parse(body).browseId?.startsWith('VL')) {
+          return { status: 200, body: playlist, headers: { 'content-type': 'application/json' } };
+        }
         return { status: 503, body: '', headers: {} };
       }
       return { closeToTray: true, fullscreen: false, maximized: false };
     } } };
-  }, readFileSync('reference/fixtures/innertube/browse-home.json', 'utf8'));
+  }, {
+    home: readFileSync('reference/fixtures/innertube/browse-home.json', 'utf8'),
+    playlist: readFileSync('reference/fixtures/innertube/browse-playlist.json', 'utf8'),
+  });
   await page.goto('https://tauri.localhost/');
   page.setDefaultTimeout(10000);
   await page.waitForURL('https://tauri.localhost/home');
@@ -43,8 +49,17 @@ try {
     await shelves.first().waitFor();
     console.log('Home items from recorded response:', await shelves.count());
     assert.ok(await shelves.count() > 10);
+    const tracks = shelves.locator('button[aria-label^="Play "]');
+    await tracks.first().waitFor();
+    assert.ok(await tracks.count() > 1);
+    console.log('Directly playable song rows:', await tracks.count());
     await verifyPlayback(page);
     console.log('Playable Home download passed');
+    // The fixture transport refuses player initialization. It must produce a
+    // visible error and a provider action instead of hanging on an IDB lock.
+    await tracks.first().click();
+    await page.getByRole('button', { name: 'Open YouTube Music', exact: true }).waitFor();
+    console.log('Online playback refusal surfaced');
     assert.deepEqual(errors, []);
   } catch (error) {
     console.error(errors, (await page.locator('body').innerText()).slice(0, 450));
