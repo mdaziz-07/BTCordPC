@@ -97,7 +97,7 @@ fn local(url: &tauri::Url) -> bool {
         && url.password().is_none()
 }
 
-// Only send a fixed provider URL with an optional validated track ID to Windows.
+// Only send a fixed provider URL with an optional validated track ID to the isolated provider window.
 fn music_url(video_id: Option<&str>) -> Result<tauri::Url, &'static str> {
     let mut url = tauri::Url::parse("https://music.youtube.com/").unwrap();
     if let Some(id) = video_id {
@@ -115,14 +115,29 @@ fn music_url(video_id: Option<&str>) -> Result<tauri::Url, &'static str> {
 }
 
 #[tauri::command]
-async fn open_music_v1(video_id: Option<String>) -> Result<(), String> {
+async fn open_music_v1(app: AppHandle, video_id: Option<String>) -> Result<(), String> {
     let url = music_url(video_id.as_deref())?;
-    let windows = std::env::var_os("SystemRoot").ok_or("Missing Windows directory")?;
-    std::process::Command::new(PathBuf::from(windows).join("explorer.exe"))
-        .arg(url.as_str())
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    if let Some(player) = app.get_webview_window("youtube") {
+        player.navigate(url).map_err(|e| e.to_string())?;
+        player.unminimize().map_err(|e| e.to_string())?;
+        return player.set_focus().map_err(|e| e.to_string());
+    }
+    WebviewWindowBuilder::new(&app, "youtube", tauri::WebviewUrl::External(url))
+        .title("YouTube Music")
+        .inner_size(1050.0, 750.0)
+        .incognito(true)
+        .on_navigation(|url| {
+            url.scheme() == "https"
+                && url.port().is_none()
+                && matches!(
+                    url.host_str(),
+                    Some("music.youtube.com" | "www.youtube.com" | "consent.youtube.com")
+                )
+        })
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 fn main() {

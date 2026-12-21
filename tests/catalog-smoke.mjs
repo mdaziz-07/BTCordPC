@@ -12,6 +12,18 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
+    if (url.origin === 'https://www.youtube.com' && url.pathname.startsWith('/embed/')) {
+      // Exercise the cross-origin controls offline. The Windows job checks real service responses.
+      return route.fulfill({ contentType: 'text/html', body: `<script>
+        const send = (event, info) => parent.postMessage(JSON.stringify({ event, info }), 'https://tauri.localhost');
+        window.addEventListener('message', e => {
+          const m = JSON.parse(e.data);
+          if (m.event === 'listening') send('onReady');
+          if (m.func === 'playVideo') send('onStateChange', 1);
+          if (m.func === 'pauseVideo') send('onStateChange', 2);
+        });
+        </script>` });
+    }
     if (url.origin === 'https://song.localhost') {
       return route.fulfill({ body: wave(), contentType: 'audio/wav', headers: { 'access-control-allow-origin': 'https://tauri.localhost' } });
     }
@@ -56,12 +68,18 @@ try {
     console.log('Directly playable song rows:', await tracks.count());
     await verifyPlayback(page);
     console.log('Playable Home download passed');
-    // The fixture transport refuses player initialization. It must produce a
-    // visible error and a provider action instead of hanging on an IDB lock.
     await tracks.first().click();
-    await page.getByRole('button', { name: 'Open in browser', exact: true }).click();
-    assert.match(await page.evaluate(() => window.openedTrack), /^[a-zA-Z0-9_-]{11}$/);
-    console.log('Online playback refusal surfaced');
+    const frame = page.locator('iframe[title="YouTube playback"]');
+    await frame.waitFor();
+    assert.match(await frame.getAttribute('src'), /^https:\/\/www\.youtube\.com\/embed\/[a-zA-Z0-9_-]{11}\?/);
+    const pause = page.locator('button[aria-label="Pause"][aria-busy="false"]').first();
+    await pause.click();
+    await page.locator('button[aria-label="Play"][aria-busy="false"]').first().click();
+    await pause.waitFor();
+    await page.getByRole('button', { name: 'Close YouTube player' }).click();
+    await frame.waitFor({state:'detached'});
+    assert.equal(await page.evaluate(() => window.openedTrack), undefined);
+    console.log('In-app player recovery, pause, resume and close passed');
     assert.deepEqual(errors, []);
   } catch (error) {
     console.error(errors, (await page.locator('body').innerText()).slice(0, 450));

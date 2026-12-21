@@ -74,6 +74,73 @@ index e0ea0f4..558c285 100644
    };
    config?: {
      get(): Promise<Record<string, unknown>>;
+diff --git a/app/src/lib/artwork.test.ts b/app/src/lib/artwork.test.ts
+new file mode 100644
+index 0000000..9bebcdc
+--- /dev/null
++++ b/app/src/lib/artwork.test.ts
+@@ -0,0 +1,14 @@
++import { expect, test } from 'vitest';
++import { highestArtwork, sizedArtwork } from './artwork';
++
++test('player requests full video artwork and a medium fallback without thumbnail query limits', () => {
++  const thumb = 'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg?sqp=preview';
++  expect(highestArtwork(thumb)).toBe('https://i.ytimg.com/vi/abcdefghijk/maxresdefault.jpg');
++  expect(sizedArtwork(thumb, 272)).toBe('https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg');
++});
++
++test('album cover sizing preserves query parameters and unrelated images', () => {
++  expect(highestArtwork('https://lh3.googleusercontent.com/x=w60-h60?foo=1')).toBe(
++    'https://lh3.googleusercontent.com/x=w1200-h1200-l90-rj?foo=1');
++  expect(highestArtwork('blob:https://tauri.localhost/test')).toBe('blob:https://tauri.localhost/test');
++});
+diff --git a/app/src/lib/artwork.ts b/app/src/lib/artwork.ts
+index 064f4db..879a7c0 100644
+--- a/app/src/lib/artwork.ts
++++ b/app/src/lib/artwork.ts
+@@ -9,27 +9,37 @@ export const HIGHEST_SQUARE_SIZE = SQUARE_SIZES[SQUARE_SIZES.length - 1]!;
+ 
+ const RESIZABLE = /googleusercontent\.com|ggpht\.com/;
+ 
++function videoThumbnailId(url: string) {
++  return /^https:\/\/i\d?\.ytimg\.com\/vi(?:_webp)?\/([\w-]{11})\//.exec(url)?.[1];
++}
++
+ /**
+  * Asks YouTube's image CDN for a size close to what's displayed (prompt §3):
+  * the smallest standard size at least as large as the rendered pixels.
+- * Non-square artwork (artist heroes) and i.ytimg.com thumbnails are fixed
+- * sizes and pass through unchanged.
++ * Non-square artwork (artist heroes) passes through unchanged.
+  */
+ export function sizedArtwork(url: string, cssPx: number, aspect = 1): string {
+-  if (!RESIZABLE.test(url) || Math.abs(aspect - 1) > 0.01) return url;
++  if (Math.abs(aspect - 1) > 0.01) return url;
++  const video = videoThumbnailId(url);
++  if (video && cssPx >= 150 && !/\/(?:maxres|sd)default\./.test(url)) return `https://i.ytimg.com/vi/${video}/hqdefault.jpg`;
++  if (!RESIZABLE.test(url)) return url;
+   const dpr = Math.min(typeof window === 'undefined' ? 2 : window.devicePixelRatio || 1, 3);
+-  const needed = cssPx * dpr;
++  const needed = cssPx * Math.max(1.5, dpr);
+   const size = SQUARE_SIZES.find((s) => s >= needed) ?? HIGHEST_SQUARE_SIZE;
+   return artworkAtPixels(url, size);
+ }
+ 
+ /** Always requests the highest cached variant for primary album/player artwork. */
+ export function highestArtwork(url: string): string {
++  // Playlist thumbnails often contain a low-resolution resize query.
++  const video = videoThumbnailId(url);
++  if (video) return `https://i.ytimg.com/vi/${video}/maxresdefault.jpg`;
+   return artworkAtPixels(url, HIGHEST_SQUARE_SIZE);
+ }
+ 
+ /** A square artwork at an exact pixel size (Media Session, canvases). */
+ export function artworkAtPixels(url: string, px: number): string {
+   if (!RESIZABLE.test(url)) return url;
+-  return `${url.replace(/=[^/=]*$/, '')}=w${px}-h${px}-l90-rj`;
++  const path = url.split(/[?#]/, 1)[0]!;
++  return `${path.replace(/=[^/]*$/, '')}=w${px}-h${px}-l90-rj${url.slice(path.length)}`;
+ }
 diff --git a/app/src/pages/DownloadsPage.tsx b/app/src/pages/DownloadsPage.tsx
 index 8d0cb9f..c7d578d 100644
 --- a/app/src/pages/DownloadsPage.tsx
@@ -88,7 +155,7 @@ index 8d0cb9f..c7d578d 100644
              >
                Open Songs Folder
 diff --git a/app/src/pages/HomePage.tsx b/app/src/pages/HomePage.tsx
-index 10424f4..5e2c54f 100644
+index 10424f4..60eadb2 100644
 --- a/app/src/pages/HomePage.tsx
 +++ b/app/src/pages/HomePage.tsx
 @@ -1,8 +1,11 @@
@@ -154,7 +221,7 @@ index 10424f4..5e2c54f 100644
          <LoadError error={home.error} onRetry={() => void home.refetch()} />
 +        {desktop?.openMusic && (
 +          <button className="mx-auto block type-callout-emphasized text-key" onClick={() => void desktop?.openMusic?.()}>
-+            Open YouTube Music in browser
++            Open YouTube Music
 +          </button>
 +        )}
        </>
@@ -216,6 +283,139 @@ index 25a1092..77ef43c 100644
    return `bitchord-local://track/${encodeURIComponent(fileName)}`;
  }
  
+diff --git a/app/src/playback/youtube/embedded.ts b/app/src/playback/youtube/embedded.ts
+new file mode 100644
+index 0000000..0fd00b9
+--- /dev/null
++++ b/app/src/playback/youtube/embedded.ts
+@@ -0,0 +1,127 @@
++// Keep the provider and its scripts inside a cross-origin, visible player.
++// Only the active frame can update the transport. No messages carry IPC data.
++const origin = 'https://www.youtube.com';
++
++type State = 'loading' | 'playing' | 'paused' | 'buffering' | 'error';
++export function embedSong(id: string, start: number, state: (s: State, reason?: string) => void,
++  ended: () => void, close: () => void) {
++  const panel = document.createElement('section');
++  panel.className = 'provider-panel';
++  panel.setAttribute('aria-label', 'YouTube player');
++  const bar = document.createElement('div');
++  bar.textContent = 'YouTube';
++  const button = document.createElement('button');
++  button.textContent = '×';
++  button.setAttribute('aria-label', 'Close YouTube player');
++  button.onclick = close;
++  bar.append(button);
++  // Drag only by the header so the video and its controls remain unobscured.
++  bar.onpointerdown = event => {
++    if (event.target !== bar || event.button !== 0) return;
++    const rect = panel.getBoundingClientRect();
++    const dx = event.clientX - rect.left;
++    const dy = event.clientY - rect.top;
++    bar.setPointerCapture(event.pointerId);
++    bar.onpointermove = move => {
++      panel.style.left = Math.max(0, Math.min(innerWidth - rect.width, move.clientX - dx)) + 'px';
++      panel.style.top = Math.max(0, Math.min(innerHeight - rect.height, move.clientY - dy)) + 'px';
++      panel.style.insetInlineEnd = panel.style.bottom = 'auto';
++    };
++    bar.onlostpointercapture = () => { bar.onpointermove = null; };
++  };
++  const frame = document.createElement('iframe');
++  frame.title = 'YouTube playback';
++  frame.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
++  frame.referrerPolicy = 'strict-origin-when-cross-origin';
++  const url = new URL('/embed/' + id, origin);
++  url.search = new URLSearchParams({ enablejsapi: '1', origin: location.origin, autoplay: '1',
++    playsinline: '1', start: String(Math.floor(start)) }).toString();
++  frame.src = url.href;
++  panel.append(bar, frame);
++
++  let ready = false;
++  let wantsPlay = true;
++  let playing = false;
++  let started = false;
++  let position = start;
++  let gain = 1;
++  let seekPending = false;
++  const post = (payload: object) => frame.contentWindow?.postMessage(JSON.stringify(payload), origin);
++  const command = (func: string, ...args: unknown[]) => post({ event: 'command', func, args });
++  const listen = () => post({ event: 'listening', id: 1, channel: 'widget' });
++  const timer = window.setInterval(listen, 350);
++  const timeout = window.setTimeout(() => {
++    clearInterval(timer);
++    if (!started && wantsPlay) {
++      wantsPlay = false;
++      state(ready ? 'paused' : 'error', ready ? 'Press Play in the YouTube player to continue.' : 'YouTube player failed to load.');
++    }
++  }, 15000);
++  function receive(event: MessageEvent) {
++    if (event.origin !== origin || event.source !== frame.contentWindow || typeof event.data !== 'string') return;
++    let data;
++    try { data = JSON.parse(event.data); } catch { return; }
++    if (!data || typeof data.event !== 'string') return;
++    if (!ready && (data.event === 'onReady' || data.event === 'initialDelivery')) {
++      ready = true;
++      clearInterval(timer);
++      for (const name of ['onStateChange', 'onError', 'onAutoplayBlocked']) command('addEventListener', name);
++      command('setVolume', Math.round(gain * 100));
++      if (seekPending) command('seekTo', position, true);
++      command(wantsPlay ? 'playVideo' : 'pauseVideo');
++    }
++    if (data.event === 'onError' || data.event === 'onAutoplayBlocked') {
++      clearTimeout(timeout);
++      playing = false;
++      wantsPlay = false;
++      if (data.event === 'onError') state('error', 'YouTube cannot play this recording here.');
++      else state('paused', 'Press Play in the YouTube player to continue.');
++      return;
++    }
++    const info = data.info;
++    if (data.event === 'infoDelivery' && Number.isFinite(info?.currentTime)) position = Math.max(0, info.currentTime);
++    const code = data.event === 'onStateChange' ? info : data.event === 'infoDelivery' ? info?.playerState : undefined;
++    if (typeof code !== 'number') return;
++    if (code === 1) {
++      clearTimeout(timeout);
++      started = playing = wantsPlay = true;
++      state('playing');
++    } else if (code === 2) {
++      playing = wantsPlay = false;
++      state('paused');
++    } else if (code === 3 && wantsPlay) {
++      playing = false;
++      state('buffering');
++    } else if (code === 0 && started) {
++      started = playing = wantsPlay = false;
++      state('paused');
++      ended();
++    }
++  }
++  window.addEventListener('message', receive);
++  document.body.append(panel);
++  return {
++    head: () => ({ sec: position, paused: !playing }),
++    volume(value: number) {
++      gain = value;
++      if (ready) command('setVolume', Math.round(value * 100));
++    },
++    seek(seconds: number) {
++      position = seconds;
++      seekPending = true;
++      if (ready) command('seekTo', seconds, true);
++    },
++    toggle() {
++      wantsPlay = !wantsPlay;
++      if (ready) command(wantsPlay ? 'playVideo' : 'pauseVideo');
++      if (!wantsPlay) playing = false;
++      state(wantsPlay ? 'loading' : 'paused');
++    },
++    dispose() {
++      clearInterval(timer);
++      clearTimeout(timeout);
++      window.removeEventListener('message', receive);
++      panel.remove();
++    },
++  };
++}
 diff --git a/app/src/playback/youtube/innertube.ts b/app/src/playback/youtube/innertube.ts
 index e5a4464..9b1b4e7 100644
 --- a/app/src/playback/youtube/innertube.ts
@@ -281,21 +481,278 @@ index e5a4464..9b1b4e7 100644
      trackLog.e(`InnerTube failed to start: ${String(error)}`);
      throw error;
    }
+diff --git a/app/src/shell/FullScreenPlayer.tsx b/app/src/shell/FullScreenPlayer.tsx
+index 43bdd90..dfc0667 100644
+--- a/app/src/shell/FullScreenPlayer.tsx
++++ b/app/src/shell/FullScreenPlayer.tsx
+@@ -13,7 +13,6 @@ import {
+   UpNextIcon,
+ } from '@/components/icons/Transport';
+ import { ExplicitBadge } from '@/components/music/ExplicitBadge';
+-import { PillLoader } from '@/components/PillLoader';
+ import { FavoriteButton } from '@/components/music/FavoriteButton';
+ import { TrackMenu } from '@/components/music/TrackMenu';
+ import { albumHref } from '@/components/music/links';
+@@ -195,10 +194,10 @@ function Transport() {
+       <button
+         className={`${transportButton} size-14 text-primary`}
+         disabled={!hasTrack}
+-        aria-label={loading ? 'Loading' : playing ? 'Pause' : 'Play'}
++        aria-busy={loading} aria-label={playing || loading ? 'Pause' : 'Play'}
+         onClick={togglePlay}
+       >
+-        {loading ? <PillLoader size={30} /> : <PlayPauseIcon playing={playing} size={48} />}
++        <PlayPauseIcon playing={playing || loading} size={48} />
+       </button>
+       <button
+         className={skip}
+@@ -912,9 +911,13 @@ export function FullScreenPlayer() {
+                         onLoad={(e) => e.currentTarget.setAttribute('data-loaded', '')}
+                       />
+                     )}
+-                    {/* Cached 34px thumbnail as base layer until the 600px cover decodes. */}
++                    {/* Keep a medium cover visible while the full-resolution image decodes. */}
+                     <img
+-                      src={sizedArtwork(nowPlaying.artworkUrl, 34)}
++                      src={sizedArtwork(nowPlaying.artworkUrl, 272)}
++                      onError={(e) => {
++                        const original = nowPlaying.artworkUrl;
++                        if (original && e.currentTarget.getAttribute('src') !== original) e.currentTarget.src = original;
++                      }}
+                       alt=""
+                       referrerPolicy="no-referrer"
+                       className="absolute inset-0 size-full rounded-[inherit] object-cover"
+@@ -924,7 +927,8 @@ export function FullScreenPlayer() {
+                       ref={(img) => {
+                         if (img && img.complete && img.naturalWidth > 0) img.setAttribute('data-loaded', '');
+                       }}
+-                      className={`${artworkLayer} data-loaded:opacity-100`}
++                      className={`${artworkLayer} player-cover data-loaded:opacity-100`}
++                      fetchPriority="high"
+                       src={highestArtwork(nowPlaying.artworkUrl)}
+                       alt=""
+                       referrerPolicy="no-referrer"
+diff --git a/app/src/shell/PlayerBar.tsx b/app/src/shell/PlayerBar.tsx
+index 1058a12..c867a0d 100644
+--- a/app/src/shell/PlayerBar.tsx
++++ b/app/src/shell/PlayerBar.tsx
+@@ -11,7 +11,6 @@ import {
+   UpNextIcon,
+ } from '@/components/icons/Transport';
+ import { FavoriteButton } from '@/components/music/FavoriteButton';
+-import { PillLoader } from '@/components/PillLoader';
+ import { TrackMenu } from '@/components/music/TrackMenu';
+ import { highestArtwork } from '@/lib/artwork';
+ import { meshPalette } from '@/lib/meshPalette';
+@@ -246,8 +245,8 @@ export function PlayerBar() {
+             >
+               <BackwardIcon size={26} pulse={prevPulse} />
+             </button>
+-            <button className={transport} disabled={!hasTrack} aria-label={loading ? 'Loading' : playing ? 'Pause' : 'Play'} onClick={togglePlay}>
+-              {loading ? <PillLoader size={22} /> : <PlayPauseIcon playing={playing} size={28} />}
++            <button className={transport} disabled={!hasTrack} aria-busy={loading} aria-label={playing || loading ? 'Pause' : 'Play'} onClick={togglePlay}>
++              <PlayPauseIcon playing={playing || loading} size={28} />
+             </button>
+             <button
+               className={transport}
 diff --git a/app/src/state/player.ts b/app/src/state/player.ts
-index 4538e07..7cdc40b 100644
+index 4538e07..fd6c912 100644
 --- a/app/src/state/player.ts
 +++ b/app/src/state/player.ts
-@@ -1476,6 +1476,13 @@ async function startAt(
+@@ -1,3 +1,4 @@
++import { embedSong } from '@/playback/youtube/embedded';
+ import type { DetectedExtension } from '@bitchord/shared/bridge';
+ import { create } from 'zustand';
+ import type { Track } from '@/data/music/types';
+@@ -263,6 +264,7 @@ export function revertToOriginal(): boolean {
+ export function getPlayhead(): { sec: number; paused: boolean } | null {
+   const r = remote();
+   if (r) return r.playhead();
++  if (embedded) return embedded.head();
+   const front = decks?.[active] ?? null;
+   const audio = front?.audio ?? null;
+   const { mixing, nowPlaying } = usePlayer.getState();
+@@ -447,6 +449,7 @@ let exclusiveMuteHold = false;
+ 
+ function applyVolumes() {
+   const { volume, muted, status } = usePlayer.getState();
++  embedded?.volume(muted ? 0 : volume * sleepGain);
+   const front = decks?.[active];
+   if (front?.engine.isExclusiveActive()) {
+     // True bit-perfect pass-through: keep gain bypassed at 1.0; only hardware silence on Mute.
+@@ -907,6 +910,11 @@ const inParty = () => !!partyHooks?.inParty();
+ 
+ /** Each load gets a number; an answer for an older one is dropped. */
+ let loadToken = 0;
++let embedded: ReturnType<typeof embedSong> | null = null;
++function releaseEmbed() {
++  embedded?.dispose();
++  embedded = null;
++}
+ /** Canonical positions of the queue before shuffle, for turning it off again. */
+ let canonical: Map<string, number> | null = null;
+ /** Snapshot of the queue before Start Radio replaced it, so cancelling radio restores the normal queue. */
+@@ -1161,6 +1169,17 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
+   togglePlay() {
+     const r = remote();
+     if (r) return r.togglePlay();
++    if (embedded && get().status !== 'error') {
++      embedded.toggle();
++      return;
++    }
++    if (desktop?.openMusic && get().status === 'loading' && !prefetching) {
++      ++loadToken;
++      restoredPositionSec = 0;
++      void decks?.[active]?.engine.stop().catch(() => {});
++      set({ status: 'paused' });
++      return;
++    }
+     // A loop mix holds both elements paused: settle it onto a playing song first.
+     if (graph?.dj.loopMixing) cancelCrossfade();
+     const front = decks?.[active] ?? null;
+@@ -1219,6 +1238,11 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
+   seek(seconds) {
+     const r = remote();
+     if (r) return r.seek(seconds);
++    if (embedded) {
++      embedded.seek(Math.max(0, seconds));
++      set((s) => ({ deck: s.deck + 1 }));
++      return;
++    }
+     const front = decks?.[active] ?? null;
+     const audio = front?.audio ?? null;
+     const { nowPlaying } = get();
+@@ -1411,6 +1435,7 @@ async function startAt(
+   restoredPositionSec = null;
+   cancelNextPrefetch(false);
+   cancelCrossfade();
++  releaseEmbed();
+   const token = ++loadToken;
+ 
+   if (!extensionReady() && !hasLocalDownload(entry.track.videoId)) {
+@@ -1455,7 +1480,13 @@ async function startAt(
+     all[1 - active]!.engine.stop().catch(() => {});
+     deck.gain = 1;
+     applyVolumes();
+-    const track = await deck.engine.load(entry.track.videoId, { startSec, autoplay, meta: metaOf(entry.track), inParty: inParty() });
++    const load = deck.engine.load(entry.track.videoId, { startSec, autoplay, meta: metaOf(entry.track), inParty: inParty() });
++    const canEmbed = autoplay && desktop?.openMusic && !hasLocalDownload(entry.track.videoId)
++      && /^[a-zA-Z0-9_-]{11}$/.test(entry.track.videoId);
++    let deadline: ReturnType<typeof setTimeout> | undefined;
++    const track = await (canEmbed ? Promise.race([load, new Promise<never>((_, reject) => {
++      deadline = setTimeout(() => reject(new Error('Stream timed out')), 10000);
++    })]) : load).finally(() => clearTimeout(deadline));
+     if (token !== loadToken || remote()) {
+       if (remote()) void deck.engine.stop().catch(() => {});
+       return;
+@@ -1474,6 +1505,34 @@ async function startAt(
+     syncAutomix();
+   } catch (error) {
      if (token !== loadToken || (error instanceof Error && error.name === 'SupersededError')) return;
++    const videoId = entry.track.videoId;
++    if (autoplay && desktop?.openMusic && !hasLocalDownload(videoId) && /^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
++      // A failed direct stream must not leave a second deck playing.
++      await decks?.[active]?.engine.stop().catch(() => {});
++      if (token !== loadToken || remote()) return;
++      usePlayer.setState({ status: 'loading', error: null });
++      embedded = embedSong(videoId, startSec, (status, reason) => {
++        if (token !== loadToken) return;
++        if (usePlayer.getState().status === status && !reason) return;
++        usePlayer.setState({ status, error: status === 'error' ? reason ?? null : null });
++        if (reason && status === 'error') {
++          toast(reason, {
++            label: 'YouTube Music',
++            run: () => {
++              if (token !== loadToken) return;
++              releaseEmbed();
++              void desktop?.openMusic?.(videoId).catch(() => toast('Couldn’t open YouTube Music.'));
++            },
++          }, 12000);
++        } else if (reason) toast(reason);
++      }, handleFrontEnded, () => {
++        restoredPositionSec = embedded?.head().sec ?? 0;
++        releaseEmbed();
++        usePlayer.setState({ status: 'paused', error: null });
++      });
++      applyVolumes();
++      return;
++    }
      const message = error instanceof Error ? error.message : String(error);
      usePlayer.setState({ status: 'error', error: message });
-+    const videoId = entry.track.videoId;
-+    if (!auto && autoplay && desktop?.openMusic && /^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
-+      toast('Couldn’t stream this track here.', {
-+        label: 'Open in browser',
-+        run: () => void desktop?.openMusic?.(videoId).catch(() => toast('Couldn’t open YouTube Music.')),
-+      }, 12000);
-+    }
      // A track the player reached on its own that can't play is skipped, as on the phone.
-     if (auto && planNext(true)) {
-       trackLog.w(`skipping: ${message}`, entry.track.videoId);
+@@ -1520,6 +1579,11 @@ async function advance(auto: boolean, autoplay = true): Promise<void> {
+     return;
+   }
+   if (plan.kind === 'repeat-one') {
++    if (embedded) {
++      embedded.seek(0);
++      if (autoplay && embedded.head().paused) embedded.toggle();
++      return;
++    }
+     restoredTrackActive = false;
+     const front = decks?.[active];
+     const audio = front?.audio;
+@@ -2468,7 +2532,7 @@ export async function rebindAudioOutputMode(atSecOverride?: number): Promise<voi
+ /** The elements' own events are the source of truth for play state; only the deck in front speaks. */
+ function bindElement(deck: Deck, n: number) {
+   const element = deck.audio;
+-  const inFront = () => active === n;
++  const inFront = () => !embedded && active === n;
+   const set = (status: PlayerStatus) => {
+     if (!inFront() || holding || remote() || deck.engine.isExclusiveActive()) return;
+     if (prefetching && !prefetching.startPlay) return;
+@@ -2685,6 +2749,7 @@ export const connectPlayer = {
+   },
+   play: partyPlayer.play,
+   pause(): void {
++    releaseEmbed();
+     ++loadToken;
+     if (prefetching) {
+       prefetching.startPlay = false;
+diff --git a/app/src/styles/global.css b/app/src/styles/global.css
+index a3fc2af..c5427c3 100644
+--- a/app/src/styles/global.css
++++ b/app/src/styles/global.css
+@@ -703,3 +703,42 @@
+     }
+   }
+ }
++
++.provider-panel {
++  position: fixed;
++  z-index: 150;
++  right: 20px;
++  bottom: 104px;
++  width: clamp(356px, 28vw, 480px);
++  overflow: hidden;
++  border-radius: 16px;
++  color: white;
++  background: #161619;
++  box-shadow: 0 12px 36px #0006;
++}
++.provider-panel > div {
++  cursor: grab;
++  touch-action: none;
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  padding-left: 14px;
++  font-size: 13px;
++}
++.provider-panel button { width: 36px; height: 36px; font-size: 23px; cursor: pointer; }
++.provider-panel button:hover { background: #ffffff1a; }
++.provider-panel iframe { width: 100%; aspect-ratio: 16/9; border: 0; display: block; }
++@keyframes player-rise {
++  from { opacity: 0; transform: translateY(12px); }
++  to { opacity: 1; transform: translateY(0); }
++}
++@keyframes transport-wait {
++  from { opacity: .55; }
++  to { opacity: 1; }
++}
++@media (prefers-reduced-motion: no-preference) {
++  .provider-panel { animation: player-rise 260ms ease-out; }
++  button[aria-busy=true][aria-label=Pause] > span { animation: transport-wait 780ms ease-in-out infinite alternate; }
++  .player-cover[data-loaded] { transition: opacity 360ms ease-out, scale 440ms ease-out; scale: 1; }
++  .player-cover:not([data-loaded]) { scale: .975; }
++}

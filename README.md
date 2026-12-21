@@ -5,7 +5,7 @@
 ## Music
 
 - Home requests live, anonymous YouTube Music shelves. When the first page only offers collections, Home also shows tracks from its first recommended playlist. New, artist pages, playlists and search use the same native transport. Availability depends on the service, location and network.
-- Click a song to use the original player. If streaming fails, the **Open in browser** action sends the song to YouTube Music in your default browser, where you can sign in. It has separate controls. Provider restrictions and unavailable tracks still apply.
+- Click a song to use the original player. If a stream fails or takes more than ten seconds to start, BitChord tries the visible YouTube player inside the app. Drag its header to move it. If autoplay is blocked, press Play inside the video. BitChord also offers a separate YouTube Music window if embedding fails. Provider restrictions and unavailable tracks still apply.
 - The Home and Downloads pages also discover existing files in the Windows Music folder under `BitChord\songs`. Use `Artist - Title.mp3` naming for artist and title display. Files are read in place. Playback depends on WebView2 codec support.
 - Settings → Desktop controls whether closing hides the app to the tray. The tray menu restores or quits BitChord.
 

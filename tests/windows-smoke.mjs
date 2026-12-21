@@ -69,11 +69,36 @@ try {
     await song.click({ timeout: 5000 });
     const result = await page.waitForFunction(() => {
       if (window.onlineAudio?.currentTime > 0.5 && !window.onlineAudio.paused) return 'playing';
-      if (document.querySelector('[role="status"] button')?.textContent === 'Open in browser') return 'fallback';
+      if (document.querySelector('iframe[title="YouTube playback"]')) return 'embedded';
     }, null, { timeout: 30000 }).then(value => value.jsonValue()).catch(() => 'timeout');
     if (result === 'playing') console.log('::notice::Live online audio advanced on the BitChord deck');
-    else if (result === 'fallback') {
-      console.log('::warning::In-player streaming unavailable. The user can open the song in their browser.');
+    else if (result === 'embedded') {
+      const frame = page.frameLocator('iframe[title="YouTube playback"]');
+      const video = frame.locator('video').first();
+      const playing = await video.evaluate(async el => {
+        for (let i = 0; i < 60; i++) {
+          if (!el.paused && el.currentTime > 0.5 && !el.closest('.ad-showing')) return true;
+          await new Promise(resolve => setTimeout(resolve, 250));
+        }
+        return false;
+      }, undefined, { timeout: 21000 }).catch(() => false);
+      if (playing) {
+        console.log('::notice::Live embedded video clock advanced');
+        await page.locator('button[aria-label="Pause"][aria-busy="false"]').first().click({ timeout: 6000 });
+        await delay(1200);
+        assert.ok(await video.evaluate(el => el.paused), 'Embedded pause failed');
+        console.log('::notice::BitChord paused the live embedded player');
+      } else {
+        const reason = await frame.locator('body').evaluate(el => {
+          const t = el.innerText;
+          if (/sign in/i.test(t)) return 'sign-in required';
+          if (/153|configuration/i.test(t)) return 'configuration error';
+          if (/unavailable|disabled/i.test(t)) return 'unavailable';
+          return 'media not started';
+        }, undefined, { timeout: 3000 }).catch(() => 'frame not loaded');
+        console.log('::warning::No verified embedded playback - ' + reason);
+      }
+      await page.getByRole('button', { name: 'Close YouTube player' }).click();
     } else console.log('::warning::No confirmed online playback before timeout');
   } else console.log('::warning::No directly playable Home song row returned');
   await page.locator('[aria-label="Settings"]').first().click();
