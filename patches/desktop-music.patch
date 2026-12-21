@@ -42,18 +42,38 @@ index 6f7f382..8d9cbb0 100644
  }
  
 diff --git a/app/src/desktop.ts b/app/src/desktop.ts
-index e0ea0f4..558c285 100644
+index e0ea0f4..e7f5d2c 100644
 --- a/app/src/desktop.ts
 +++ b/app/src/desktop.ts
-@@ -187,6 +187,7 @@ export interface ListedDownloadFile {
+@@ -185,8 +185,27 @@ export interface ListedDownloadFile {
+   coverUrl?: string | null;
+ }
  
++export interface DirectStreamInfo {
++  videoId: string;
++  streamUrl: string;
++  title: string;
++  author: string;
++  durationSec: number;
++  sizeBytes: number;
++  mimeType: string;
++  codec: string;
++  itag: number;
++  bitrateKbps: number | null;
++  sampleRateHz: number | null;
++  channels: number | null;
++  loudnessDb: number | null;
++  client: string;
++}
++
  interface DesktopApi {
    platform: string;
++  stream?: (videoId: string, preferOpus?: boolean) => Promise<DirectStreamInfo>;
 +  openMusic?: (videoId?: string) => Promise<void>;
    deviceHeading?: () => Promise<string | null>;
    settings: {
      get(): Promise<DesktopSettings>;
-@@ -196,8 +197,10 @@ interface DesktopApi {
+@@ -196,8 +215,10 @@ interface DesktopApi {
      root(): Promise<string>;
    };
    downloads?: {
@@ -65,7 +85,7 @@ index e0ea0f4..558c285 100644
      /** Saves lyrics (`.ttml` or `.lrc`) into Music/BitChord/lyrics; the full path, or null when refused. */
      saveLyrics?(name: string, extension: 'ttml' | 'lrc', content: string): Promise<string | null>;
      /** Reads sidecar lyrics (`.ttml` or `.lrc`) saved in Music/BitChord/lyrics for a downloaded track path. */
-@@ -218,7 +221,7 @@ interface DesktopApi {
+@@ -218,7 +239,7 @@ interface DesktopApi {
      /** Removes a saved song file (and matching sidecar lyrics) from disk. */
      remove?(path: string): Promise<boolean>;
      /** Shows a saved file in the file manager (the songs folder, given null). */
@@ -283,139 +303,166 @@ index 25a1092..77ef43c 100644
    return `bitchord-local://track/${encodeURIComponent(fileName)}`;
  }
  
-diff --git a/app/src/playback/youtube/embedded.ts b/app/src/playback/youtube/embedded.ts
-new file mode 100644
-index 0000000..0fd00b9
---- /dev/null
-+++ b/app/src/playback/youtube/embedded.ts
-@@ -0,0 +1,127 @@
-+// Keep the provider and its scripts inside a cross-origin, visible player.
-+// Only the active frame can update the transport. No messages carry IPC data.
-+const origin = 'https://www.youtube.com';
+diff --git a/app/src/playback/youtube/engine.ts b/app/src/playback/youtube/engine.ts
+index 31617b1..7d27d40 100644
+--- a/app/src/playback/youtube/engine.ts
++++ b/app/src/playback/youtube/engine.ts
+@@ -180,6 +180,7 @@ export function resetColdStartForTests(): void {
+  * before the first track is requested so cold-start playback starts faster.
+  */
+ export function warmYouTubePlayback(): Promise<void> {
++  if (desktop?.stream) return Promise.resolve();
+   warmPromise ??= (async () => {
+     const tasks: Promise<unknown>[] = [
+       getInnertube(),
+@@ -484,8 +485,11 @@ export class YouTubeEngine {
+         }
+       }
+ 
+-      // Tear down any previous native local file before re-attaching Shaka MSE to this.audio.
++      // Tear down any previous native local or direct stream before loading the next source.
+       this.clearLocalAudio();
++      if (desktop?.stream && /^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
++        return await this.playDirect(videoId, meta, startSec, autoplay, generation, started);
++      }
+       const player = await this.ensurePlayer();
+       // An addon row the listener picked: its own stream, nothing else to fall back to.
+       if (isAddonKey(videoId)) {
+@@ -1717,6 +1721,134 @@ export class YouTubeEngine {
+     };
+   }
+ 
++  /**
++   * Plays a YouTube Music song directly via the native desktop VISIONOS resolver
++   * and `stream://` byte-range proxy (no iframe embed, no JS signature eval).
++   */
++  private async playDirect(
++    videoId: string,
++    meta: TrackMeta | null,
++    startSec: number,
++    autoplay: boolean,
++    generation: number,
++    started: number,
++    preferOpus = true,
++  ): Promise<LoadedTrack> {
++    if (this.player) {
++      await this.player.unload();
++      if (this.player.getMediaElement()) await this.player.detach();
++    }
++    this.checkCurrent(generation);
++    this.adapter?.dispose();
++    this.adapter = null;
++    this.current = null;
++    this.direct = null;
++    this.proxyMedia = false;
++    this.addonPlaying = null;
++    this.onYouTube = null;
 +
-+type State = 'loading' | 'playing' | 'paused' | 'buffering' | 'error';
-+export function embedSong(id: string, start: number, state: (s: State, reason?: string) => void,
-+  ended: () => void, close: () => void) {
-+  const panel = document.createElement('section');
-+  panel.className = 'provider-panel';
-+  panel.setAttribute('aria-label', 'YouTube player');
-+  const bar = document.createElement('div');
-+  bar.textContent = 'YouTube';
-+  const button = document.createElement('button');
-+  button.textContent = '×';
-+  button.setAttribute('aria-label', 'Close YouTube player');
-+  button.onclick = close;
-+  bar.append(button);
-+  // Drag only by the header so the video and its controls remain unobscured.
-+  bar.onpointerdown = event => {
-+    if (event.target !== bar || event.button !== 0) return;
-+    const rect = panel.getBoundingClientRect();
-+    const dx = event.clientX - rect.left;
-+    const dy = event.clientY - rect.top;
-+    bar.setPointerCapture(event.pointerId);
-+    bar.onpointermove = move => {
-+      panel.style.left = Math.max(0, Math.min(innerWidth - rect.width, move.clientX - dx)) + 'px';
-+      panel.style.top = Math.max(0, Math.min(innerHeight - rect.height, move.clientY - dy)) + 'px';
-+      panel.style.insetInlineEnd = panel.style.bottom = 'auto';
++    let info;
++    try {
++      info = await timed('direct stream resolve', videoId, () => desktop!.stream!(videoId, preferOpus));
++    } catch (error) {
++      const msg = error instanceof Error ? error.message : String(error);
++      const ageGated = /confirm your age|age-restricted|inappropriate for some users|sign in to confirm|login_required/i.test(msg);
++      if (ageGated || /premium|unavailable|removed|private|country|region/i.test(msg)) {
++        throw new UnplayableError(msg, ageGated);
++      }
++      throw error;
++    }
++    this.checkCurrent(generation);
++
++    this.clearLocalAudio();
++    this.localPlaying = true;
++    const audio = this.audio;
++    audio.muted = !autoplay;
++
++    try {
++      await new Promise<void>((resolve, reject) => {
++        const onLoaded = () => {
++          cleanup();
++          if (generation !== this.generation) reject(new SupersededError('Replaced by a newer load'));
++          else resolve();
++        };
++        const onError = () => {
++          cleanup();
++          const code = audio.error?.code;
++          const err = new Error(code ? `media error ${code}` : 'failed to load direct audio stream');
++          (err as Error & { mediaCode?: number }).mediaCode = code;
++          reject(err);
++        };
++        const timer = setTimeout(() => {
++          cleanup();
++          reject(new Error(`direct audio timed out after ${FIRST_AUDIO_TIMEOUT_MS / 1000}s`));
++        }, FIRST_AUDIO_TIMEOUT_MS);
++        const cleanup = () => {
++          clearTimeout(timer);
++          audio.removeEventListener('loadedmetadata', onLoaded);
++          audio.removeEventListener('error', onError);
++        };
++        audio.addEventListener('loadedmetadata', onLoaded);
++        audio.addEventListener('error', onError);
++        audio.src = info.streamUrl;
++        audio.load();
++      });
++    } catch (error) {
++      const mediaCode = (error as { mediaCode?: number }).mediaCode;
++      if (preferOpus && info.itag === 251 && mediaCode === 4) {
++        trackLog.w('WebM/Opus unsupported; retrying direct stream with AAC', videoId);
++        this.clearLocalAudio();
++        return await this.playDirect(videoId, meta, startSec, autoplay, generation, started, false);
++      }
++      throw error;
++    }
++    this.checkCurrent(generation);
++
++    const mediaDuration = Number.isFinite(audio.duration) && audio.duration > 0 ? Math.round(audio.duration) : 0;
++    const durationSec = mediaDuration || info.durationSec || meta?.durationSec || 0;
++    if (startSec > 0 && (!durationSec || startSec < durationSec)) {
++      audio.currentTime = startSec;
++    }
++    audio.muted = false;
++
++    if (autoplay) {
++      await audio.play().catch((error: unknown) => {
++        if (error instanceof DOMException && error.name === 'NotAllowedError') {
++          trackLog.w('autoplay was blocked by the browser; waiting for a tap', videoId);
++        } else throw error;
++      });
++    }
++    await this.firstAudio(generation);
++
++    const format = [info.itag, info.codec, info.bitrateKbps ? `${info.bitrateKbps}kbps` : null, 'direct']
++      .filter((v) => v !== null && v !== '')
++      .join(' ');
++    const artwork = meta?.artworkUrl ?? null;
++
++    trackLog.i(`playing via ${info.client}, ${format}, first audio after ${Math.round(performance.now() - started)}ms`, videoId);
++
++    return {
++      videoId,
++      title: info.title || meta?.title || '',
++      author: info.author || meta?.artist || '',
++      durationSec,
++      thumbnails: artwork ? [{ url: artwork, width: 0, height: 0 }] : [],
++      client: info.client,
++      addon: null,
++      format,
++      stream: {
++        codec: info.codec,
++        itag: String(info.itag),
++        bitrateKbps: info.bitrateKbps,
++        sampleRateHz: info.sampleRateHz,
++        channels: info.channels,
++        bitDepth: null,
++        mode: 'direct',
++      },
++      loudnessDb: info.loudnessDb,
 +    };
-+    bar.onlostpointercapture = () => { bar.onpointermove = null; };
-+  };
-+  const frame = document.createElement('iframe');
-+  frame.title = 'YouTube playback';
-+  frame.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
-+  frame.referrerPolicy = 'strict-origin-when-cross-origin';
-+  const url = new URL('/embed/' + id, origin);
-+  url.search = new URLSearchParams({ enablejsapi: '1', origin: location.origin, autoplay: '1',
-+    playsinline: '1', start: String(Math.floor(start)) }).toString();
-+  frame.src = url.href;
-+  panel.append(bar, frame);
-+
-+  let ready = false;
-+  let wantsPlay = true;
-+  let playing = false;
-+  let started = false;
-+  let position = start;
-+  let gain = 1;
-+  let seekPending = false;
-+  const post = (payload: object) => frame.contentWindow?.postMessage(JSON.stringify(payload), origin);
-+  const command = (func: string, ...args: unknown[]) => post({ event: 'command', func, args });
-+  const listen = () => post({ event: 'listening', id: 1, channel: 'widget' });
-+  const timer = window.setInterval(listen, 350);
-+  const timeout = window.setTimeout(() => {
-+    clearInterval(timer);
-+    if (!started && wantsPlay) {
-+      wantsPlay = false;
-+      state(ready ? 'paused' : 'error', ready ? 'Press Play in the YouTube player to continue.' : 'YouTube player failed to load.');
-+    }
-+  }, 15000);
-+  function receive(event: MessageEvent) {
-+    if (event.origin !== origin || event.source !== frame.contentWindow || typeof event.data !== 'string') return;
-+    let data;
-+    try { data = JSON.parse(event.data); } catch { return; }
-+    if (!data || typeof data.event !== 'string') return;
-+    if (!ready && (data.event === 'onReady' || data.event === 'initialDelivery')) {
-+      ready = true;
-+      clearInterval(timer);
-+      for (const name of ['onStateChange', 'onError', 'onAutoplayBlocked']) command('addEventListener', name);
-+      command('setVolume', Math.round(gain * 100));
-+      if (seekPending) command('seekTo', position, true);
-+      command(wantsPlay ? 'playVideo' : 'pauseVideo');
-+    }
-+    if (data.event === 'onError' || data.event === 'onAutoplayBlocked') {
-+      clearTimeout(timeout);
-+      playing = false;
-+      wantsPlay = false;
-+      if (data.event === 'onError') state('error', 'YouTube cannot play this recording here.');
-+      else state('paused', 'Press Play in the YouTube player to continue.');
-+      return;
-+    }
-+    const info = data.info;
-+    if (data.event === 'infoDelivery' && Number.isFinite(info?.currentTime)) position = Math.max(0, info.currentTime);
-+    const code = data.event === 'onStateChange' ? info : data.event === 'infoDelivery' ? info?.playerState : undefined;
-+    if (typeof code !== 'number') return;
-+    if (code === 1) {
-+      clearTimeout(timeout);
-+      started = playing = wantsPlay = true;
-+      state('playing');
-+    } else if (code === 2) {
-+      playing = wantsPlay = false;
-+      state('paused');
-+    } else if (code === 3 && wantsPlay) {
-+      playing = false;
-+      state('buffering');
-+    } else if (code === 0 && started) {
-+      started = playing = wantsPlay = false;
-+      state('paused');
-+      ended();
-+    }
 +  }
-+  window.addEventListener('message', receive);
-+  document.body.append(panel);
-+  return {
-+    head: () => ({ sec: position, paused: !playing }),
-+    volume(value: number) {
-+      gain = value;
-+      if (ready) command('setVolume', Math.round(value * 100));
-+    },
-+    seek(seconds: number) {
-+      position = seconds;
-+      seekPending = true;
-+      if (ready) command('seekTo', seconds, true);
-+    },
-+    toggle() {
-+      wantsPlay = !wantsPlay;
-+      if (ready) command(wantsPlay ? 'playVideo' : 'pauseVideo');
-+      if (!wantsPlay) playing = false;
-+      state(wantsPlay ? 'loading' : 'paused');
-+    },
-+    dispose() {
-+      clearInterval(timer);
-+      clearTimeout(timeout);
-+      window.removeEventListener('message', receive);
-+      panel.remove();
-+    },
-+  };
-+}
++
+   /** Stops the loaded track cleanly without leaving an audio element playing. */
+   async stop(): Promise<void> {
+     this.generation++;
 diff --git a/app/src/playback/youtube/innertube.ts b/app/src/playback/youtube/innertube.ts
 index e5a4464..9b1b4e7 100644
 --- a/app/src/playback/youtube/innertube.ts
@@ -556,51 +603,14 @@ index 1058a12..c867a0d 100644
              <button
                className={transport}
 diff --git a/app/src/state/player.ts b/app/src/state/player.ts
-index 4538e07..fd6c912 100644
+index 4538e07..4ad6c74 100644
 --- a/app/src/state/player.ts
 +++ b/app/src/state/player.ts
-@@ -1,3 +1,4 @@
-+import { embedSong } from '@/playback/youtube/embedded';
- import type { DetectedExtension } from '@bitchord/shared/bridge';
- import { create } from 'zustand';
- import type { Track } from '@/data/music/types';
-@@ -263,6 +264,7 @@ export function revertToOriginal(): boolean {
- export function getPlayhead(): { sec: number; paused: boolean } | null {
-   const r = remote();
-   if (r) return r.playhead();
-+  if (embedded) return embedded.head();
-   const front = decks?.[active] ?? null;
-   const audio = front?.audio ?? null;
-   const { mixing, nowPlaying } = usePlayer.getState();
-@@ -447,6 +449,7 @@ let exclusiveMuteHold = false;
- 
- function applyVolumes() {
-   const { volume, muted, status } = usePlayer.getState();
-+  embedded?.volume(muted ? 0 : volume * sleepGain);
-   const front = decks?.[active];
-   if (front?.engine.isExclusiveActive()) {
-     // True bit-perfect pass-through: keep gain bypassed at 1.0; only hardware silence on Mute.
-@@ -907,6 +910,11 @@ const inParty = () => !!partyHooks?.inParty();
- 
- /** Each load gets a number; an answer for an older one is dropped. */
- let loadToken = 0;
-+let embedded: ReturnType<typeof embedSong> | null = null;
-+function releaseEmbed() {
-+  embedded?.dispose();
-+  embedded = null;
-+}
- /** Canonical positions of the queue before shuffle, for turning it off again. */
- let canonical: Map<string, number> | null = null;
- /** Snapshot of the queue before Start Radio replaced it, so cancelling radio restores the normal queue. */
-@@ -1161,6 +1169,17 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
+@@ -1161,6 +1161,13 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
    togglePlay() {
      const r = remote();
      if (r) return r.togglePlay();
-+    if (embedded && get().status !== 'error') {
-+      embedded.toggle();
-+      return;
-+    }
-+    if (desktop?.openMusic && get().status === 'loading' && !prefetching) {
++    if (desktop?.stream && get().status === 'loading' && !prefetching) {
 +      ++loadToken;
 +      restoredPositionSec = 0;
 +      void decks?.[active]?.engine.stop().catch(() => {});
@@ -610,148 +620,53 @@ index 4538e07..fd6c912 100644
      // A loop mix holds both elements paused: settle it onto a playing song first.
      if (graph?.dj.loopMixing) cancelCrossfade();
      const front = decks?.[active] ?? null;
-@@ -1219,6 +1238,11 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
-   seek(seconds) {
-     const r = remote();
-     if (r) return r.seek(seconds);
-+    if (embedded) {
-+      embedded.seek(Math.max(0, seconds));
-+      set((s) => ({ deck: s.deck + 1 }));
-+      return;
-+    }
-     const front = decks?.[active] ?? null;
-     const audio = front?.audio ?? null;
-     const { nowPlaying } = get();
-@@ -1411,6 +1435,7 @@ async function startAt(
-   restoredPositionSec = null;
-   cancelNextPrefetch(false);
+@@ -1413,7 +1420,7 @@ async function startAt(
    cancelCrossfade();
-+  releaseEmbed();
    const token = ++loadToken;
  
-   if (!extensionReady() && !hasLocalDownload(entry.track.videoId)) {
-@@ -1455,7 +1480,13 @@ async function startAt(
-     all[1 - active]!.engine.stop().catch(() => {});
-     deck.gain = 1;
-     applyVolumes();
--    const track = await deck.engine.load(entry.track.videoId, { startSec, autoplay, meta: metaOf(entry.track), inParty: inParty() });
-+    const load = deck.engine.load(entry.track.videoId, { startSec, autoplay, meta: metaOf(entry.track), inParty: inParty() });
-+    const canEmbed = autoplay && desktop?.openMusic && !hasLocalDownload(entry.track.videoId)
-+      && /^[a-zA-Z0-9_-]{11}$/.test(entry.track.videoId);
-+    let deadline: ReturnType<typeof setTimeout> | undefined;
-+    const track = await (canEmbed ? Promise.race([load, new Promise<never>((_, reject) => {
-+      deadline = setTimeout(() => reject(new Error('Stream timed out')), 10000);
-+    })]) : load).finally(() => clearTimeout(deadline));
-     if (token !== loadToken || remote()) {
-       if (remote()) void deck.engine.stop().catch(() => {});
-       return;
-@@ -1474,6 +1505,34 @@ async function startAt(
-     syncAutomix();
+-  if (!extensionReady() && !hasLocalDownload(entry.track.videoId)) {
++  if (!extensionReady() && !desktop?.stream && !hasLocalDownload(entry.track.videoId)) {
+     usePlayer.setState({
+       index: at,
+       nowPlaying: { ...hintOf(entry.track), title: entry.track.title || 'Can’t play this here yet' },
+@@ -1434,7 +1441,7 @@ async function startAt(
+   updateMediaSession(usePlayer.getState().nowPlaying);
+   try {
+     const decksReady = getDecks();
+-    if (extensionReady()) {
++    if (extensionReady() && !desktop?.stream) {
+       void decksReady.then((all) => all[0]?.engine.warm()).catch(() => {});
+     }
+     // Prefer Music Only: downloaded tracks play directly from disk without remote swaps.
+@@ -1475,7 +1482,14 @@ async function startAt(
    } catch (error) {
      if (token !== loadToken || (error instanceof Error && error.name === 'SupersededError')) return;
-+    const videoId = entry.track.videoId;
-+    if (autoplay && desktop?.openMusic && !hasLocalDownload(videoId) && /^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
-+      // A failed direct stream must not leave a second deck playing.
-+      await decks?.[active]?.engine.stop().catch(() => {});
-+      if (token !== loadToken || remote()) return;
-+      usePlayer.setState({ status: 'loading', error: null });
-+      embedded = embedSong(videoId, startSec, (status, reason) => {
-+        if (token !== loadToken) return;
-+        if (usePlayer.getState().status === status && !reason) return;
-+        usePlayer.setState({ status, error: status === 'error' ? reason ?? null : null });
-+        if (reason && status === 'error') {
-+          toast(reason, {
-+            label: 'YouTube Music',
-+            run: () => {
-+              if (token !== loadToken) return;
-+              releaseEmbed();
-+              void desktop?.openMusic?.(videoId).catch(() => toast('Couldn’t open YouTube Music.'));
-+            },
-+          }, 12000);
-+        } else if (reason) toast(reason);
-+      }, handleFrontEnded, () => {
-+        restoredPositionSec = embedded?.head().sec ?? 0;
-+        releaseEmbed();
-+        usePlayer.setState({ status: 'paused', error: null });
-+      });
-+      applyVolumes();
-+      return;
-+    }
      const message = error instanceof Error ? error.message : String(error);
++    const videoId = entry.track.videoId;
      usePlayer.setState({ status: 'error', error: message });
-     // A track the player reached on its own that can't play is skipped, as on the phone.
-@@ -1520,6 +1579,11 @@ async function advance(auto: boolean, autoplay = true): Promise<void> {
-     return;
-   }
-   if (plan.kind === 'repeat-one') {
-+    if (embedded) {
-+      embedded.seek(0);
-+      if (autoplay && embedded.head().paused) embedded.toggle();
-+      return;
++    if (desktop?.openMusic && /^[a-zA-Z0-9_-]{11}$/.test(videoId) && /sign in|login_required|age-restricted|premium/i.test(message)) {
++      toast(message, {
++        label: 'YouTube Music',
++        run: () => void desktop?.openMusic?.(videoId).catch(() => toast('Couldn’t open YouTube Music.')),
++      }, 10000);
 +    }
-     restoredTrackActive = false;
-     const front = decks?.[active];
-     const audio = front?.audio;
-@@ -2468,7 +2532,7 @@ export async function rebindAudioOutputMode(atSecOverride?: number): Promise<voi
- /** The elements' own events are the source of truth for play state; only the deck in front speaks. */
- function bindElement(deck: Deck, n: number) {
-   const element = deck.audio;
--  const inFront = () => active === n;
-+  const inFront = () => !embedded && active === n;
-   const set = (status: PlayerStatus) => {
-     if (!inFront() || holding || remote() || deck.engine.isExclusiveActive()) return;
-     if (prefetching && !prefetching.startPlay) return;
-@@ -2685,6 +2749,7 @@ export const connectPlayer = {
-   },
-   play: partyPlayer.play,
-   pause(): void {
-+    releaseEmbed();
-     ++loadToken;
-     if (prefetching) {
-       prefetching.startPlay = false;
+     // A track the player reached on its own that can't play is skipped, as on the phone.
+     if (auto && planNext(true)) {
+       trackLog.w(`skipping: ${message}`, entry.track.videoId);
 diff --git a/app/src/styles/global.css b/app/src/styles/global.css
-index a3fc2af..c5427c3 100644
+index a3fc2af..a808c4b 100644
 --- a/app/src/styles/global.css
 +++ b/app/src/styles/global.css
-@@ -703,3 +703,42 @@
+@@ -703,3 +703,13 @@
      }
    }
  }
 +
-+.provider-panel {
-+  position: fixed;
-+  z-index: 150;
-+  right: 20px;
-+  bottom: 104px;
-+  width: clamp(356px, 28vw, 480px);
-+  overflow: hidden;
-+  border-radius: 16px;
-+  color: white;
-+  background: #161619;
-+  box-shadow: 0 12px 36px #0006;
-+}
-+.provider-panel > div {
-+  cursor: grab;
-+  touch-action: none;
-+  display: flex;
-+  align-items: center;
-+  justify-content: space-between;
-+  padding-left: 14px;
-+  font-size: 13px;
-+}
-+.provider-panel button { width: 36px; height: 36px; font-size: 23px; cursor: pointer; }
-+.provider-panel button:hover { background: #ffffff1a; }
-+.provider-panel iframe { width: 100%; aspect-ratio: 16/9; border: 0; display: block; }
-+@keyframes player-rise {
-+  from { opacity: 0; transform: translateY(12px); }
-+  to { opacity: 1; transform: translateY(0); }
-+}
 +@keyframes transport-wait {
 +  from { opacity: .55; }
 +  to { opacity: 1; }
 +}
 +@media (prefers-reduced-motion: no-preference) {
-+  .provider-panel { animation: player-rise 260ms ease-out; }
 +  button[aria-busy=true][aria-label=Pause] > span { animation: transport-wait 780ms ease-in-out infinite alternate; }
 +  .player-cover[data-loaded] { transition: opacity 360ms ease-out, scale 440ms ease-out; scale: 1; }
 +  .player-cover:not([data-loaded]) { scale: .975; }

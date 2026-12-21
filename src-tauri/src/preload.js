@@ -54,6 +54,7 @@
 
   const api = {
     platform: 'win32',
+    stream: (videoId, preferOpus = true) => invoke('stream_v1', { videoId, preferOpus }),
     openMusic: (videoId = null) => invoke('open_music_v1', { videoId }),
     downloads: {
       localUrl: (name) => 'https://song.localhost/' + encodeURIComponent(name),

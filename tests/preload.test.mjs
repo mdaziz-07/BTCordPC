@@ -108,3 +108,11 @@ test('abort discards an outstanding native media response', async () => {
   controller.abort();
   await assert.rejects(pending, { name: 'AbortError' });
 });
+
+test('direct stream resolver dispatches stream_v1 with videoId and codec preference', async () => {
+  const { api, calls } = boot();
+  await api.stream('abc_DEF-123');
+  assert.deepEqual({ command: calls.at(-1).command, args: { ...calls.at(-1).args } }, { command: 'stream_v1', args: { videoId: 'abc_DEF-123', preferOpus: true } });
+  await api.stream('abc_DEF-123', false);
+  assert.deepEqual({ command: calls.at(-1).command, args: { ...calls.at(-1).args } }, { command: 'stream_v1', args: { videoId: 'abc_DEF-123', preferOpus: false } });
+});

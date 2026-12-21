@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod direct;
 mod library;
 mod music;
 mod settings;
@@ -156,16 +157,37 @@ fn main() {
                 responder.respond(library::serve(dir, request))
             });
         })
+        .register_asynchronous_uri_scheme_protocol("stream", |ctx, request, responder| {
+            if ctx.webview_label() != "main" {
+                responder.respond(
+                    tauri::http::Response::builder()
+                        .status(403)
+                        .body(Vec::new())
+                        .unwrap(),
+                );
+                return;
+            }
+            let service = ctx
+                .app_handle()
+                .state::<direct::DirectStream>()
+                .inner()
+                .clone();
+            tauri::async_runtime::spawn(async move {
+                responder.respond(service.serve(request).await);
+            });
+        })
         .invoke_handler(tauri::generate_handler![
             window_v1,
             settings_v1,
             runtime_v1,
+            direct::stream_v1,
             music::music_v1,
             open_music_v1,
             library::songs_v1,
             library::song_exists_v1
         ])
         .setup(|app| {
+            app.manage(direct::DirectStream::new()?);
             app.manage(music::Music::new()?);
             let path = app.path().app_config_dir()?.join("desktop.json");
             let settings = Settings::load(&path)?;

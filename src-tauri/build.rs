@@ -3,6 +3,7 @@ fn main() {
         "window_v1",
         "settings_v1",
         "runtime_v1",
+        "stream_v1",
         "music_v1",
         "open_music_v1",
         "songs_v1",
