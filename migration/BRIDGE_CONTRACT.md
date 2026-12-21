@@ -15,4 +15,4 @@ The original main.ts routes add-ons separately from extension/lib/dispatch.ts. K
 
 ## Current implementation
 
-The ping returns yt only. The original frontend uses direct fetch for anonymous YouTube.js and media calls. The native transport handles that path via music_v1. Signed yt.fetch and account methods remain unsupported. The only additions to the desktop object for music are the read-only local file methods and openMusic. The isolated service window does not receive the preload, command capability or access to local song data.
+The ping returns yt only. The original frontend uses direct fetch for anonymous YouTube.js and media calls. The native transport handles that path via music_v1. Signed yt.fetch and account methods remain unsupported. The only additions to the desktop object for music are the read-only local file methods and openMusic. The external browser does not receive the preload, command capability or access to local song data.

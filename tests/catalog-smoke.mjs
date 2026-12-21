@@ -22,6 +22,7 @@ try {
   await page.addInitScript({ path: 'src-tauri/src/preload.js' });
   await page.addInitScript(({ home, playlist }) => {
     window.__TAURI__ = { core: { invoke: async (cmd, args) => {
+      if (cmd === 'open_music_v1') { window.openedTrack = args.videoId; return; }
       if (cmd === 'runtime_v1') return '0.2.0';
       if (cmd === 'songs_v1') return [{ fileName: 'Playback Check.wav', stem: 'Playback Check', ext: 'wav', path: 'Playback Check.wav', sizeBytes: 529244, mtimeMs: 1 }];
       if (cmd === 'song_exists_v1') return true;
@@ -58,7 +59,8 @@ try {
     // The fixture transport refuses player initialization. It must produce a
     // visible error and a provider action instead of hanging on an IDB lock.
     await tracks.first().click();
-    await page.getByRole('button', { name: 'Open YouTube Music', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Open in browser', exact: true }).click();
+    assert.match(await page.evaluate(() => window.openedTrack), /^[a-zA-Z0-9_-]{11}$/);
     console.log('Online playback refusal surfaced');
     assert.deepEqual(errors, []);
   } catch (error) {

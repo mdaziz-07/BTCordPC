@@ -2,7 +2,7 @@ name: Windows development build
 on:
   push:
     branches: [main]
-    paths-ignore: [".github/workflows/verify-release.yml", "tests/release/**", "**/*.md"]
+    paths-ignore: ["**/*.md"]
   pull_request:
   workflow_dispatch:
 
@@ -153,3 +153,9 @@ jobs:
             --title "BitChord Windows x64 $TAG" --prerelease \
             --notes "Unsigned Windows development build. Download the setup.exe directly. See the limitations and build instructions at https://github.com/$GH_REPO/tree/$GITHUB_SHA and the pinned source in reference/."
           gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fx "$file"
+
+  verify-installer:
+    needs: release
+    uses: ./.github/workflows/verify-release.yml
+    with:
+      tag: v0.2.0-build.${{ github.run_number }}.${{ github.run_attempt }}

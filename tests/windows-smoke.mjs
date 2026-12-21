@@ -69,23 +69,11 @@ try {
     await song.click({ timeout: 5000 });
     const result = await page.waitForFunction(() => {
       if (window.onlineAudio?.currentTime > 0.5 && !window.onlineAudio.paused) return 'playing';
-      if (document.querySelector('[role="status"] button')?.textContent === 'Open YouTube Music') return 'fallback';
+      if (document.querySelector('[role="status"] button')?.textContent === 'Open in browser') return 'fallback';
     }, null, { timeout: 30000 }).then(value => value.jsonValue()).catch(() => 'timeout');
     if (result === 'playing') console.log('::notice::Live online audio advanced on the BitChord deck');
     else if (result === 'fallback') {
-      console.log('::warning::In-player streaming unavailable on this runner. Checking the provider window.');
-      await page.getByRole('button', { name: 'Open YouTube Music', exact: true }).click({ timeout: 5000 });
-      // A separate incognito WebView2 environment may not expose its page on
-      // the runner's debugging port. Do not infer playback from a window alone.
-      await delay(3500);
-      const provider = browser.contexts().flatMap(c => c.pages()).find(p => p.url().startsWith('https://music.youtube.com/'));
-      if (provider) {
-        const playing = await provider.waitForFunction(() =>
-          Array.from(document.querySelectorAll('video,audio')).some(el => !el.paused && el.currentTime > 0.5),
-          null, { timeout: 12000 }).then(() => true).catch(() => false);
-        if (playing) console.log('::notice::YouTube Music fallback media clock advanced');
-        else console.log('::warning::Playback in the provider window was not confirmed');
-      } else console.log('::warning::Separate provider window could not be inspected');
+      console.log('::warning::In-player streaming unavailable. The user can open the song in their browser.');
     } else console.log('::warning::No confirmed online playback before timeout');
   } else console.log('::warning::No directly playable Home song row returned');
   await page.locator('[aria-label="Settings"]').first().click();

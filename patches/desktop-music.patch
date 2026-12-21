@@ -88,7 +88,7 @@ index 8d0cb9f..c7d578d 100644
              >
                Open Songs Folder
 diff --git a/app/src/pages/HomePage.tsx b/app/src/pages/HomePage.tsx
-index 10424f4..60eadb2 100644
+index 10424f4..5e2c54f 100644
 --- a/app/src/pages/HomePage.tsx
 +++ b/app/src/pages/HomePage.tsx
 @@ -1,8 +1,11 @@
@@ -154,7 +154,7 @@ index 10424f4..60eadb2 100644
          <LoadError error={home.error} onRetry={() => void home.refetch()} />
 +        {desktop?.openMusic && (
 +          <button className="mx-auto block type-callout-emphasized text-key" onClick={() => void desktop?.openMusic?.()}>
-+            Open YouTube Music
++            Open YouTube Music in browser
 +          </button>
 +        )}
        </>
@@ -282,7 +282,7 @@ index e5a4464..9b1b4e7 100644
      throw error;
    }
 diff --git a/app/src/state/player.ts b/app/src/state/player.ts
-index 4538e07..5dd990a 100644
+index 4538e07..7cdc40b 100644
 --- a/app/src/state/player.ts
 +++ b/app/src/state/player.ts
 @@ -1476,6 +1476,13 @@ async function startAt(
@@ -292,8 +292,8 @@ index 4538e07..5dd990a 100644
 +    const videoId = entry.track.videoId;
 +    if (!auto && autoplay && desktop?.openMusic && /^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
 +      toast('Couldn’t stream this track here.', {
-+        label: 'Open YouTube Music',
-+        run: () => void desktop?.openMusic?.(videoId),
++        label: 'Open in browser',
++        run: () => void desktop?.openMusic?.(videoId).catch(() => toast('Couldn’t open YouTube Music.')),
 +      }, 12000);
 +    }
      // A track the player reached on its own that can't play is skipped, as on the phone.
